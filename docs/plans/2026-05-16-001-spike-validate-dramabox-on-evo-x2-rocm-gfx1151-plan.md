@@ -1,0 +1,580 @@
+---
+title: "spike: Validate DramaBox on EVO-X2 (ROCm/gfx1151)"
+type: spike
+status: active
+date: 2026-05-16
+origin: docs/brainstorms/2026-05-16-prosody-podcast-generator-brainstorm.md
+---
+
+# spike: Validate DramaBox on EVO-X2 (ROCm/gfx1151)
+
+A focused feasibility spike to answer one question: **can DramaBox render an
+audibly-cloned wav from a reference voice on the EVO-X2 (`sdangel@172.16.1.61`,
+AMD Strix Halo / gfx1151, 96 GB unified, ROCm)?**
+
+This is **v0** of the `prosody` podcast generator. No pipeline code is built
+until this spike resolves. See brainstorm: [docs/brainstorms/2026-05-16-prosody-podcast-generator-brainstorm.md](../brainstorms/2026-05-16-prosody-podcast-generator-brainstorm.md).
+
+> **Coexistence constraint:** The EVO-X2 also hosts a `llama.cpp` server that
+> must keep running through this spike. The plan is structured to be
+> non-invasive: a user-local Python venv, no system-level package changes, no
+> ROCm reinstall, and explicit memory-headroom checks before loading anything.
+> If a step would require touching shared system state, it pauses for a
+> coordinated maintenance decision rather than proceeding.
+
+## Overview
+
+DramaBox is Resemble AI's LTX-2.3-based expressive TTS with voice cloning, built
+CUDA-first. Our target machine is AMD ROCm. The plan threads the eye of the
+needle: ROCm 7.2.x + the AMD TheRock gfx1151 nightly PyTorch wheels + the
+upstream `bitsandbytes` that now ships gfx1151 cubins — but treats the riskiest
+component (4-bit bnb NF4 quantization on ROCm) as an optional enhancement
+rather than a precondition for success.
+
+## Proposed Solution
+
+A single smoke test on the remote EVO-X2, run from the **safest** DramaBox
+configuration: `bnb_4bit=False` (Gemma on CPU in bf16) + `compile_model=False`.
+This isolates the only novel ROCm code path (DiT + vocoder + audio VAE on
+gfx1151) by holding the other known-fragile path (bnb NF4 on ROCm) constant at
+off. Tier 1 passing is the spike's "go" signal; tier 2 (compile) and tier 3
+(bnb 4-bit) are noted as optional follow-ups inside Phase 3 but are not gates.
+
+See brainstorm for "why a spike first." See sources for motivation citations.
+
+## Technical Approach
+
+### Architecture
+
+Spike = remote shell session + small Python script + audio A/B listen. No
+project code is created in the `prosody` repo yet, only spike scaffolding under
+`spike/` and the eventual writeup under `docs/spikes/`.
+
+```
+Local (Mac)                          Remote (EVO-X2 @ 172.16.1.61)
+─────────────                        ──────────────────────────────
+docs/spikes/         ssh →           ~/spike/
+docs/plans/...       scp/rsync ←     ~/spike/output/smoke_t1.wav
+spike/output/                        ~/spike/dramabox/  (cloned repo)
+  smoke_t1.wav                       ~/spike/venv/
+  reference.wav                      ~/.cache/dramabox/  (~16.5 GB models)
+```
+
+The remote stays remote; only the wav files and the writeup come back local.
+
+### Implementation Phases
+
+#### Phase 0 — Remote environment audit (including llama.cpp coexistence)
+
+**Goal:** Document the starting state of the EVO-X2 — and crucially the
+**current llama.cpp footprint** — so the spike is reproducible and so we know
+how much memory headroom DramaBox has to play with without disturbing the
+running inference server.
+
+Commands to run (on remote):
+
+```bash
+ssh sdangel@172.16.1.61
+
+# --- General system ---
+uname -a                                       # kernel + arch
+cat /etc/os-release                            # Ubuntu version
+df -h /home ~                                  # disk for ~16.5 GB models
+free -h                                        # total/free RAM
+python3 --version
+which git curl ffmpeg huggingface-cli
+
+# --- GPU / ROCm state ---
+rocminfo | grep -E "Name:|gfx|Marketing"       # confirm gfx1151
+cat /opt/rocm/.info/version 2>/dev/null        # ROCm version
+dpkg -l | grep -E "rocm|hip" | head -20        # ROCm package set
+rocm-smi                                       # live VRAM / utilization
+rocm-smi --showmeminfo vram                    # detailed memory split
+
+# --- llama.cpp coexistence: full footprint, not a snapshot ---
+# Capture launch args so we can compute *worst-case* memory, not just current
+pgrep -fa 'llama|server|llm' || echo "no llama.cpp procs visible"
+systemctl list-units --type=service | grep -i 'llama\|llm' || true
+ss -ltnp | grep -E '8080|8000|11434|5000' || true   # common llama.cpp ports
+ps -eo pid,rss,cmd --sort=-rss | grep -i llama | head -5
+
+# Extract the model file path + n-gpu-layers + context size from launch args
+# (substitute the actual port/endpoint below)
+LLAMA_PID=$(pgrep -f llama-server | head -1)
+cat /proc/$LLAMA_PID/cmdline | tr '\0' ' '; echo
+ls -la $(awk '/--model/{getline; print $1}' < /proc/$LLAMA_PID/cmdline) 2>/dev/null
+
+# Baseline llama.cpp latency — record so we can detect post-DramaBox regression
+LLAMA_ENDPOINT="http://localhost:8080"   # adjust to actual port
+time curl -s "${LLAMA_ENDPOINT}/v1/completions" \
+  -H 'Content-Type: application/json' \
+  -d '{"prompt":"Hello","max_tokens":16,"temperature":0}' \
+  -o /tmp/llama_baseline.json
+cat /tmp/llama_baseline.json | jq '.usage // .' 2>/dev/null
+
+# Stale env vars from llama.cpp config could leak into our spike shell
+env | grep -E 'ROCR|HSA|HIP|HF_|PYTORCH' || true
+```
+
+**Acceptance:**
+- [ ] SSH access confirmed
+- [ ] gfx1151 visible in `rocminfo` (otherwise: stop — wrong GPU detection)
+- [ ] ROCm version recorded; meets the version matrix below
+- [ ] llama.cpp **launch args** captured (model file, `--n-gpu-layers`, context).
+      Compute its **worst-case** memory: GGUF file size on disk + (n_ctx ×
+      bytes_per_kv_token × layers). A snapshot of `free -h` between requests
+      is not sufficient — KV-cache grows under load.
+- [ ] **Free unified memory ≥ ~30 GB** after subtracting llama.cpp's
+      worst-case (not current) footprint. If headroom is < ~30 GB, stop and
+      decide with the user before any DramaBox load. The escape valve is
+      Phase 3's "Optional follow-ups" (`bnb_4bit=True`, ~8 GB Gemma) — but
+      that converts a clean experiment into a 2-variable one, so prefer
+      shrinking llama.cpp's context temporarily if feasible.
+- [ ] llama.cpp baseline latency recorded with a fixed prompt (the curl above).
+      Used as the reference for post-load regression checks in Phase 3.
+- [ ] No stale `HSA_OVERRIDE_GFX_VERSION` / `ROCR_VISIBLE_DEVICES` env vars
+      leaking from llama.cpp's startup environment into our spike shell.
+- [ ] ≥25 GB free disk for the HF cache (`~/spike/hf`)
+- [ ] Internet access confirmed (curl https://huggingface.co)
+
+**ROCm version matrix (gates the install, not a "soft pivot"):**
+
+| Installed ROCm | Decision | Reason |
+|---|---|---|
+| ≥ 7.2.2 | **Go** | Native gfx1151 kernels; recommended path |
+| 7.1.1 | Escalate to user | gfx1151 in bnb wheels, but Strix Halo compat anecdotal |
+| **7.0.2** | **No-go** | Documented gfx1151 crash bugs ([ROCm #5534](https://github.com/ROCm/ROCm/issues/5534)) — proceeding wastes a spike attempt |
+| 6.4.4 | Go with risk note | gfx1151 in bnb wheels; older but stable |
+| < 6.4 | **Stop. Coordinate maintenance.** | No gfx1151 native support; upgrade requires llama.cpp downtime + re-validation |
+
+A ROCm upgrade is a **shared-system change** that could break llama.cpp's
+ROCm linkage. Never unilaterally upgrade. `HSA_OVERRIDE_GFX_VERSION` is
+obsolete on 7.2.2+ and can mask native-kernel bugs — do not introduce.
+
+---
+
+#### Phase 1 — Stack install
+
+**Goal:** PyTorch (ROCm/gfx1151 nightly), bitsandbytes (mainline PyPI wheel
+with gfx1151 cubins), and DramaBox cloned into a clean venv.
+
+Commands (on remote):
+
+```bash
+mkdir -p ~/spike && cd ~/spike
+python3 -m venv venv && source venv/bin/activate
+pip install -U pip setuptools wheel
+
+# PyTorch — gfx1151 nightly from AMD TheRock (stock pytorch.org wheels won't work)
+pip install --index-url https://rocm.nightlies.amd.com/v2/gfx1151/ \
+  torch torchaudio
+
+# bitsandbytes — mainline now ships gfx1151 cubins for ROCm 7.2.x
+pip install bitsandbytes
+
+# Sanity-check both
+python -c "import torch; print('torch', torch.__version__, 'cuda', torch.cuda.is_available())"
+python -m bitsandbytes  # prints a diagnostic; should not raise
+
+# DramaBox
+git clone https://github.com/resemble-ai/DramaBox.git
+cd DramaBox
+pip install -r requirements.txt  # pulls Perth from git@github.com:resemble-ai/Perth.git, etc.
+```
+
+**Pinning note:** Capture exact versions installed via `pip freeze >
+~/spike/freeze.txt` for reproducibility. DramaBox's own `requirements.txt` pins
+`torch==2.8.0` — the ROCm nightly may be a different version (e.g. 2.11.0a0).
+Let the nightly torch win; do **not** downgrade to 2.8 against the ROCm wheel
+index (the gfx1151 cubins are tied to the nightly).
+
+**llama.cpp safety:** All installs happen inside `~/spike/venv`. No `sudo`,
+no `pip install --user`, no system-site-packages. llama.cpp's Python and
+system libraries are untouched. If `pip install -r requirements.txt` ever
+prompts for `sudo` or wants to modify ROCm system files, stop immediately —
+something has gone wrong with the venv isolation.
+
+**Acceptance:**
+- [ ] `torch.cuda.is_available()` returns `True` (ROCm presents as `cuda` to torch)
+- [ ] `python -m bitsandbytes` reports gfx1151 detected and a usable backend
+- [ ] `from src.inference_server import TTSServer` imports without error (run from `~/spike/DramaBox`)
+
+**Failure modes & pivots:**
+- **bnb import works but reports "no compute backend"** → bnb wheel mismatch; try
+  `pip install --upgrade --force-reinstall bitsandbytes`. If still broken,
+  document and continue: Tier 1 doesn't require bnb to work because we'll pass
+  `bnb_4bit=False`.
+- **torch fails with "HIP error: invalid device function"** → wheel mismatch with
+  ROCm version. STOP — fix ROCm/torch alignment before proceeding. Note in writeup.
+- **`pip install -r requirements.txt` conflicts** → DramaBox's pinned torch fights
+  the ROCm wheel. Edit `requirements.txt` locally to remove the `torch==2.8.0` /
+  `torchaudio==2.8.0` lines and re-run. Note in writeup.
+
+---
+
+#### Phase 2 — Pre-stage weights
+
+**Goal:** Download the ~16.5 GB of weights once and explicitly, so the smoke test
+doesn't fail mid-load with a transient HF Hub error.
+
+```bash
+# DramaBox respects HF_HOME but NOT HF_HUB_CACHE (it builds its own subdir).
+# Pin location explicitly so we know where the 16 GB lives.
+export HF_HOME=~/spike/hf
+mkdir -p "$HF_HOME"
+
+huggingface-cli download ResembleAI/Dramabox \
+  dramabox-dit-v1.safetensors \
+  dramabox-audio-components.safetensors \
+  assets/silence_latent_frame.pt \
+  --local-dir "$HF_HOME/Dramabox"
+
+huggingface-cli download unsloth/gemma-3-12b-it-bnb-4bit \
+  --local-dir "$HF_HOME/gemma-3-12b-it-bnb-4bit"
+
+du -sh "$HF_HOME"   # expect ~16-17 GB
+```
+
+**Acceptance:**
+- [ ] Both repos fully downloaded; `du -sh $HF_HOME` ≈ 16–17 GB
+- [ ] `HF_HOME` exported in the shell that will run the smoke test
+
+**Notes:**
+- Both repos are **public, no `HF_TOKEN` required** (per [framework-docs research](#sources--references)).
+- `unsloth/gemma-3-12b-it-bnb-4bit` is a pre-quantized re-host of the gated
+  `google/gemma-3-12b-it` — using the unsloth variant intentionally sidesteps
+  Gemma's license-acceptance gate.
+
+---
+
+#### Phase 3 — Tier-1 smoke test: safest path (no bnb, no compile)
+
+**Goal:** Prove DramaBox produces *some* coherent audio on this hardware, with
+the lowest-risk configuration possible.
+
+Source for a clean 10-second reference WAV — use a single voice from a LibriVox
+recording (public domain). For the spike any clean ~10s speech clip works.
+
+```bash
+# On local: grab a LibriVox snippet, convert to 24kHz mono, scp it up
+# (any clean speech clip will do — the spec recommends LibriVox readers)
+ffmpeg -i some-librivox.mp3 -t 12 -ar 24000 -ac 1 reference.wav
+scp reference.wav sdangel@172.16.1.61:~/spike/output/reference.wav
+```
+
+On remote, create `~/spike/smoke_t1.py`:
+
+```python
+# spike/smoke_t1.py
+# Tier 1: Gemma on CPU (bf16), DiT/vocoder on GPU, no torch.compile.
+# Sidesteps both the bnb-on-ROCm precision risk and torch.compile-on-ROCm fragility.
+import os, sys
+sys.path.insert(0, os.path.expanduser("~/spike/DramaBox"))
+
+from src.inference_server import TTSServer
+
+server = TTSServer(
+    device="cuda",          # ROCm presents as "cuda" to torch
+    dtype="bf16",
+    compile_model=False,    # avoid torch.compile on ROCm for the first attempt
+    bnb_4bit=False,         # Gemma loaded in bf16; ~24 GB but trivial in 96 GB unified
+)
+
+server.generate_to_file(
+    prompt='A woman speaks warmly, "Hello, this is a smoke test of voice cloning on ROCm." She pauses. "If you can hear this, the easy path works."',
+    output=os.path.expanduser("~/spike/output/smoke_t1.wav"),
+    voice_ref=os.path.expanduser("~/spike/output/reference.wav"),
+    seed=42,
+    watermark=False,        # disable for spike; just diagnostic noise here
+)
+print("done")
+```
+
+Add an explicit device-placement debug print to the script so we know where
+each submodule actually lives (Gemma should be on `cpu`; DiT, audio VAE,
+vocoder, speaker conditioning encoder should be on the ROCm device). Insert
+just after `server = TTSServer(...)`:
+
+```python
+# Where did each submodule actually land? Critical for Tier-1 failure attribution.
+for name, mod in server.named_children() if hasattr(server, 'named_children') else []:
+    p = next(mod.parameters(), None)
+    print(f"  {name}: {p.device if p is not None else 'no params'}")
+# Also inspect server.model / server.text_encoder / server.audio_vae / server.vocoder
+# as appropriate; the exact attribute names live in src/inference_server.py.
+```
+
+Run with timing and a background VRAM/latency sampler:
+
+```bash
+mkdir -p ~/spike/output
+
+# Background: sample VRAM every 2s during the render
+(while true; do
+   date +%s | tr -d '\n'; echo -n " "
+   rocm-smi --showmeminfo vram --csv | tail -1
+   sleep 2
+ done) > ~/spike/output/rocm_smi_t1.csv &
+SAMPLER_PID=$!
+
+# Background: re-poll llama.cpp baseline endpoint to catch latency regression
+(while true; do
+   { time curl -s "${LLAMA_ENDPOINT}/v1/completions" \
+       -H 'Content-Type: application/json' \
+       -d '{"prompt":"Hello","max_tokens":16,"temperature":0}' \
+       -o /dev/null; } 2>> ~/spike/output/llama_latency_t1.log
+   sleep 5
+ done) &
+LATENCY_PID=$!
+
+time python ~/spike/smoke_t1.py 2>&1 | tee ~/spike/output/smoke_t1.log
+kill $SAMPLER_PID $LATENCY_PID 2>/dev/null
+ls -la ~/spike/output/smoke_t1.wav
+```
+
+**Acceptance (Tier 1 = spike "go" gate):**
+- [ ] Script exits 0
+- [ ] Device-placement print confirms: Gemma encoder on `cpu`; DiT, audio VAE,
+      vocoder, **and speaker-conditioning encoder** all on the ROCm device.
+      If the speaker encoder runs on CPU, cloning failure attribution gets
+      messier — note in the writeup.
+- [ ] `smoke_t1.wav` exists and is non-empty (> 50 KB at minimum)
+- [ ] Pull wav back to local: `scp sdangel@172.16.1.61:~/spike/output/smoke_t1.wav spike/output/`
+- [ ] **Audible test** — open `smoke_t1.wav` and `reference.wav` side by side,
+      listen on headphones, confirm:
+  - The output is intelligible speech (not silence, static, or garbled)
+  - The output voice clearly resembles the reference (the spec's bar — "sound
+    like the same person")
+- [ ] llama.cpp health: the post-render `llama_latency_t1.log` shows no
+      sustained latency increase vs. the Phase 0 baseline. A brief spike
+      during model load is fine; sustained 2× regression means memory
+      pressure is forcing thrashing.
+
+**Failure modes:**
+- **NaN errors during DiT diffusion** → likely a ROCm hipBLASLt / SDPA edge case.
+  Try `export TORCH_BLAS_PREFER_HIPBLASLT=0` and re-run. If still fails, STOP and
+  document — Tier 1 was supposed to be the easy path.
+- **OOM** → unlikely with 96 GB unified given Phase 0 headroom check, but if it
+  happens lower `gen_duration` to 5 and check whether llama.cpp's context grew
+  mid-render.
+- **Output is silence or garbled noise** → CRITICAL. Possible causes:
+  audio-VAE FP precision on ROCm, vocoder kernel issue, or a Triton fallback
+  problem. This is the spike's "no-go" signal.
+- **Audible output but doesn't sound like the reference** → either reference
+  clip is too noisy/short, the speaker encoder produced bad conditioning, or
+  the conditioning isn't reaching the DiT. Try a different reference. If still
+  no clone, this is a partial fail — DramaBox runs but cloning is broken on
+  ROCm.
+- **llama.cpp crashes or its baseline endpoint stops responding** → DramaBox
+  load OOM-killed it. Spike is technically a Tier-1 pass but a coexistence
+  fail; this becomes the dominant finding in the writeup.
+
+If Tier 1 passes: writeup is "go" regardless of whether the optional
+follow-ups below are run.
+If Tier 1 fails: writeup is "no-go on local ROCm path", and the failure class
+informs the next-fallback choice (Mac Studio / remote GPU / alternate TTS).
+
+##### Optional follow-ups (only if Tier 1 passes and time permits)
+
+- **`compile_model=True`** — re-run with `torch.compile` enabled. Two
+  back-to-back renders to measure cold (compile) vs. warm time. If it works,
+  v1 amortizes compile cost across an episode. If it fails on ROCm Triton
+  kernels, v1 just runs uncompiled.
+- **`bnb_4bit=True`** — re-run with the 4-bit Gemma path enabled. Watch for
+  NF4 precision drift symptoms (stutters, mispronunciations, voice drift) by
+  A/B against the Tier-1 wav. Saves ~16 GB unified memory if clean. Tracked
+  risks: [TheRock #2945](https://github.com/ROCm/TheRock/issues/2945),
+  [bnb #1842](https://github.com/bitsandbytes-foundation/bitsandbytes/issues/1842).
+
+Capture each variant's wav (`smoke_t2.wav`, `smoke_t3.wav`) and timing.
+Neither is required for the spike to be a success.
+
+---
+
+#### Phase 4 — Writeup + decision
+
+**Goal:** Commit a short, durable record of the spike result.
+
+File: `docs/spikes/dramabox-evox2.md`. Sections:
+
+1. **Result** — one-line go/no-go. Four possible outcomes to choose from:
+   - *Go (clean)* — Tier 1 passed, llama.cpp unaffected.
+   - *Go with coexistence caveat* — Tier 1 passed but llama.cpp latency
+     regressed or it crashed. Coexistence on this box may be infeasible.
+   - *No-go, quality* — DramaBox ran but audio is silence/garbled/uncloned.
+   - *No-go, load* — DramaBox failed to load or run at all.
+2. **What worked** — which tier(s) passed, with the actual rendered wav linked
+   and timing numbers.
+3. **What didn't** — failure modes encountered, with error excerpts and the
+   workarounds tried.
+4. **Environment** — paste of `rocminfo | grep gfx`, `pip freeze` excerpt for
+   `torch`/`bitsandbytes`/key DramaBox deps, ROCm version, llama.cpp launch
+   args captured in Phase 0.
+5. **Telemetry** — raw data, no editorial:
+   - Wall-clock per line (Tier 1; Tier 2/3 if run)
+   - Peak GPU VRAM from `rocm_smi_t1.csv`
+   - llama.cpp baseline vs. during-render latency from `llama_latency_t1.log`
+6. **Recommendation** — if go: which tier we'll target for v1 rendering and
+   whether coexistence with llama.cpp on this box is viable. If no-go:
+   failure class (load / runtime / quality / coexistence) and a recommendation
+   for the next attempt — but **do not** name a specific follow-up plan;
+   that's the next planning session's job.
+
+Also commit:
+- `spike/output/reference.wav`
+- `spike/output/smoke_t1.wav` (and t2/t3 if reached)
+
+**Acceptance:**
+- [ ] `docs/spikes/dramabox-evox2.md` committed
+- [ ] Reference + smoke wavs committed under `spike/output/`
+- [ ] One conventional commit, e.g. `spike: validate dramabox on evo-x2 rocm`
+
+## Acceptance Criteria
+
+### Functional
+
+- [ ] Remote environment audit documented (Phase 0)
+- [ ] DramaBox stack installs cleanly on the EVO-X2 with pinned versions captured (Phase 1)
+- [ ] Both HF repos pre-staged into `HF_HOME` (Phase 2)
+- [ ] Tier-1 smoke test produces a non-empty `smoke_t1.wav` (Phase 3)
+- [ ] Tier-1 output is audibly intelligible AND audibly clones the reference voice (Phase 3)
+- [ ] Spike writeup committed with go/no-go and rationale (Phase 4)
+- [ ] llama.cpp was responsive (baseline-comparable latency) before, during, and after the spike
+
+### Out of Scope (deliberately)
+
+- ❌ Any code in `lib/`, `prompts/`, `schemas/`, `characters/`, or the top-level `prosody` entrypoint
+- ❌ Schema design, linter, validator, show-notes generator
+- ❌ Claude script generation, even via `claude -p` smoke test
+- ❌ Sourcing the real 4-voice character cast
+- ❌ Mac Studio fallback (held in reserve)
+- ❌ Remote H100 fallback (held in reserve)
+- ❌ Building any abstraction over DramaBox (premature)
+- ❌ **Any system-level change on the EVO-X2** (ROCm upgrade, package install
+  via `apt`/`dnf`, systemd changes). The host has a running llama.cpp server
+  that must keep serving; if the spike requires a system-level change, the
+  spike pauses for explicit user coordination.
+- ❌ Stopping, restarting, or reconfiguring the llama.cpp service for
+  convenience. If memory contention is real, document it and decide together.
+
+### Quality Gates
+
+- [ ] All pinned versions captured in `~/spike/freeze.txt` so the result is reproducible
+- [ ] At least one wav A/B comparison documented (subjective but recorded)
+
+## System-Wide Impact
+
+- **Interaction graph:** This spike runs purely on the remote EVO-X2 + local
+  audition. **The shared system on the EVO-X2 is the live llama.cpp service.**
+  The spike is structured to never touch llama.cpp's process tree, its config,
+  its model files, its ROCm linkage, or the system Python. All Python work
+  happens in `~/spike/venv`. The only shared resource we consume is unified
+  memory (CPU+GPU pool), gated by the Phase 0 headroom check.
+- **Error propagation:** Failures here are loud (Python tracebacks, missing
+  files). No retries, no fallbacks coded — the human is the retry loop.
+  Failures **should not** affect llama.cpp; if they do (e.g. OOM-killing
+  llama.cpp), that's itself a finding worth noting in the writeup.
+- **State lifecycle:** The HF cache on the remote box (~16 GB) persists between
+  runs, intentional. If the spike fails badly the writeup notes whether to
+  preserve or purge that cache. Cache lives under `~/spike/hf/`, isolated from
+  any HF cache llama.cpp may use.
+- **API surface parity:** N/A — no API created.
+- **Integration test scenarios:** N/A — this *is* the integration test.
+- **llama.cpp health check after each phase:** After Phase 1, Phase 3, and any
+  step that loads weights into GPU, run `curl -s <llama.cpp endpoint>` (or
+  whatever the existing health check is) to confirm the service is still
+  responsive. If it crashed during DramaBox loading, that's a critical finding.
+
+## Dependencies & Risks
+
+### Hard dependencies
+
+- SSH access to `sdangel@172.16.1.61` (confirmed in brainstorm)
+- Internet on the remote box (HF Hub access)
+- Local audio playback for A/B comparison
+- Acceptable ROCm version per the Phase 0 matrix (7.2.2+ preferred; 7.0.2 is a no-go)
+
+### Soft dependencies
+
+- A clean ~10s reference WAV — pick any LibriVox snippet
+- `ffmpeg` on local for the reference conversion (almost certainly present)
+
+### Risks (ranked by likelihood × impact)
+
+1. **High:** `bitsandbytes` NF4 quantization produces garbage on gfx1151
+   (TheRock #2945 named scenario). *Mitigated* by starting with `bnb_4bit=False`
+   — Tier 1 doesn't depend on bnb at all.
+2. **High:** **DramaBox-and-llama.cpp memory contention.** Strix Halo's 96 GB is
+   unified; both processes draw from the same pool. If llama.cpp is currently
+   sitting on a 30+ GB GGUF, Tier 1's bf16 Gemma (~24 GB) plus DiT/vocoder may
+   not fit. *Mitigated* by the Phase 0 headroom check and the option to drop
+   to Tier 3 (`bnb_4bit=True`, ~8 GB Gemma) if needed — at the cost of taking
+   on the NF4-precision risk earlier.
+3. **Medium:** DramaBox's pinned `torch==2.8.0` in `requirements.txt` conflicts
+   with the ROCm nightly torch. *Mitigated* by manually editing requirements
+   to drop the torch pins; documented in Phase 1.
+4. **Medium:** `torch.compile` fails on ROCm (Triton kernel gaps on gfx1151).
+   *Mitigated* by `compile_model=False` for Tier 1.
+5. **Medium:** Audio VAE / vocoder kernels produce silent or garbled output on
+   ROCm. *No software mitigation* — this is the spike's actual no-go signal.
+6. **Medium:** **ROCm upgrade pressure breaks llama.cpp.** If Phase 0 reveals
+   ROCm < 6.4, we cannot upgrade without coordinating downtime for llama.cpp
+   (and re-validating it on the new ROCm afterward). *Mitigated* by halting
+   the spike at that decision point rather than blasting ahead with `apt
+   upgrade`.
+7. **Low:** Network flake during 16 GB model pull. *Mitigated* by pre-staging
+   in Phase 2 and `huggingface-cli`'s built-in resume.
+8. **Low:** Reference clip is too short/noisy and cloning silently degrades.
+   *Mitigated* by manually choosing a clean LibriVox sample; bail and pick a
+   different one if first attempt fails the audible test.
+9. **Low:** A misconfigured global env var (e.g. someone exporting
+   `HSA_OVERRIDE_GFX_VERSION` for llama.cpp's old setup) leaks into our venv
+   shell and silently masks gfx1151 native kernels. *Mitigated* by capturing
+   `env | grep -E 'ROCR|HSA|HIP|HF_'` in Phase 0 and starting the spike from
+   a clean login shell.
+
+## Resource Requirements
+
+- **Time:** 2–4 hours for an experienced operator, longer if ROCm upgrade
+  is needed. The wall-clock model download itself is ~10–20 min depending on
+  upstream.
+- **Cost:** $0 (no remote-GPU rental in this plan).
+- **Hardware:** EVO-X2 alone is sufficient.
+
+## Sources & References
+
+### Origin
+
+- **Brainstorm:** [docs/brainstorms/2026-05-16-prosody-podcast-generator-brainstorm.md](../brainstorms/2026-05-16-prosody-podcast-generator-brainstorm.md) — established spike-first scope, EVO-X2 target, success bar (wav + audible clone), no pre-committed fallback ordering, DramaBox lives on the remote box not vendored in this repo.
+
+### DramaBox / LTX-2
+
+- [resemble-ai/DramaBox (GitHub)](https://github.com/resemble-ai/DramaBox) — canonical repo
+- [resemble-ai/DramaBox `src/inference_server.py`](https://github.com/resemble-ai/DramaBox/blob/main/src/inference_server.py) — `TTSServer` API (`bnb_4bit`, `compile_model`, `dtype`, `seed`, `watermark` flags all confirmed)
+- [resemble-ai/DramaBox `requirements.txt`](https://github.com/resemble-ai/DramaBox/blob/main/requirements.txt) — pinned `torch==2.8.0` we will need to override
+- [resemble-ai/DramaBox `src/model_downloader.py`](https://github.com/resemble-ai/DramaBox/blob/main/src/model_downloader.py) — uses `HF_HOME` (not `HF_HUB_CACHE`) for cache rooting
+- [ResembleAI/Dramabox (HuggingFace)](https://huggingface.co/ResembleAI/Dramabox) — public, no token required
+- [unsloth/gemma-3-12b-it-bnb-4bit](https://huggingface.co/unsloth/gemma-3-12b-it-bnb-4bit) — text encoder, non-gated re-host of the gated original
+- [resemble-ai/Perth](https://github.com/resemble-ai/Perth) — watermarker, installed from git
+- [Lightricks/LTX-2 LICENSE](https://github.com/Lightricks/LTX-2/blob/main/LICENSE) — community license; personal use unrestricted
+
+### ROCm / gfx1151 / Strix Halo
+
+- [AMD Strix Halo system optimization docs](https://rocm.docs.amd.com/en/latest/how-to/system-optimization/strixhalo.html)
+- [TheRock nightly wheels index (gfx1151)](https://rocm.nightlies.amd.com/v2/gfx1151/)
+- [TinyComputers: ROCm 7.0 → 7.2 upgrade on Strix Halo](https://tinycomputers.io/posts/upgrading-rocm-7.0-to-7.2-on-amd-strix-halo-gfx1151.html) — upgrade procedure
+- [ROCm/ROCm #5339 — gfx1151 "invalid device function" with stock PyTorch wheels](https://github.com/ROCm/ROCm/issues/5339)
+- [ROCm/ROCm #5534 — ROCm 7.0.2 crashes on gfx1151](https://github.com/ROCm/ROCm/issues/5534) — why we target ≥7.2.2
+
+### bitsandbytes on ROCm
+
+- [bitsandbytes install guide (gfx1151 in mainline PyPI wheels)](https://huggingface.co/docs/bitsandbytes/main/en/installation)
+- [TheRock #2945 — bnb compilation + NF4 precision issues on gfx1151](https://github.com/ROCm/TheRock/issues/2945) — the primary risk this plan mitigates
+- [bnb #1842 — 4-bit decode kernel efficiency on gfx1151](https://github.com/bitsandbytes-foundation/bitsandbytes/issues/1842)
+
+### Project tracker note
+
+`seven-hills.local.md` is not yet present in this repo. Running `/sht:setup`
+before the v1 plan would be valuable (it tunes worker/reviewer agent selection
+for the eventual Python/bash codebase) but is not required for this spike, which
+is entirely manual.
