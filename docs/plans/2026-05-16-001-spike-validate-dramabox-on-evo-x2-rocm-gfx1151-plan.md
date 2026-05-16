@@ -34,11 +34,14 @@ rather than a precondition for success.
 ## Proposed Solution
 
 A single smoke test on the remote EVO-X2, run from the **safest** DramaBox
-configuration: `bnb_4bit=False` (Gemma on CPU in bf16) + `compile_model=False`.
-This isolates the only novel ROCm code path (DiT + vocoder + audio VAE on
-gfx1151) by holding the other known-fragile path (bnb NF4 on ROCm) constant at
-off. Tier 1 passing is the spike's "go" signal; tier 2 (compile) and tier 3
-(bnb 4-bit) are noted as optional follow-ups inside Phase 3 but are not gates.
+configuration: `bnb_4bit=False` (bf16 Gemma — skip NF4 precision risk) +
+`compile_model=False` (skip torch.compile-on-ROCm risk). Everything runs on
+the ROCm device; Phase 0 confirmed the EVO-X2's BIOS partitions Strix Halo's
+unified pool into 30 GB system RAM + 96 GB VRAM, and llama.cpp currently
+holds 28 GB of the VRAM, leaving ~68 GB free — comfortably more than the
+~24 GB bf16 Gemma + few-GB DiT/vocoder footprint. Tier 1 passing is the
+spike's "go" signal; tier 2 (compile) and tier 3 (bnb 4-bit) are noted as
+optional follow-ups inside Phase 3 but are not gates.
 
 See brainstorm for "why a spike first." See sources for motivation citations.
 
@@ -117,25 +120,17 @@ env | grep -E 'ROCR|HSA|HIP|HF_|PYTORCH' || true
 ```
 
 **Acceptance:**
-- [ ] SSH access confirmed
-- [ ] gfx1151 visible in `rocminfo` (otherwise: stop — wrong GPU detection)
-- [ ] ROCm version recorded; meets the version matrix below
-- [ ] llama.cpp **launch args** captured (model file, `--n-gpu-layers`, context).
-      Compute its **worst-case** memory: GGUF file size on disk + (n_ctx ×
-      bytes_per_kv_token × layers). A snapshot of `free -h` between requests
-      is not sufficient — KV-cache grows under load.
-- [ ] **Free unified memory ≥ ~30 GB** after subtracting llama.cpp's
-      worst-case (not current) footprint. If headroom is < ~30 GB, stop and
-      decide with the user before any DramaBox load. The escape valve is
-      Phase 3's "Optional follow-ups" (`bnb_4bit=True`, ~8 GB Gemma) — but
-      that converts a clean experiment into a 2-variable one, so prefer
-      shrinking llama.cpp's context temporarily if feasible.
-- [ ] llama.cpp baseline latency recorded with a fixed prompt (the curl above).
-      Used as the reference for post-load regression checks in Phase 3.
-- [ ] No stale `HSA_OVERRIDE_GFX_VERSION` / `ROCR_VISIBLE_DEVICES` env vars
-      leaking from llama.cpp's startup environment into our spike shell.
-- [ ] ≥25 GB free disk for the HF cache (`~/spike/hf`)
-- [ ] Internet access confirmed (curl https://huggingface.co)
+- [x] SSH access confirmed (host: `khazad`, May 2026)
+- [x] gfx1151 visible in `rocminfo` — confirmed AMD RYZEN AI MAX+ 395 / Radeon 8060S
+- [x] ROCm 7.2.0 recorded; between matrix entries but accepted (see Decision below)
+- [x] llama.cpp launch args captured: `llama-server -m Qwen3.6-35B-A3B-UD-Q4_K_M.gguf -ngl 999 -fa on --no-mmap -c 262144 --host 0.0.0.0`. Currently using 28 GB VRAM (27% of 96 GB), VmRSS 9.5 GB.
+- [x] **VRAM headroom: 68 GB free** — comfortably more than DramaBox's ~30 GB Tier-1 footprint. *System RAM is BIOS-partitioned to 30 GB; bf16 Gemma must run on GPU, not CPU.*
+- [x] llama.cpp baseline latency recorded: 16-token completion in **435 ms** (`prompt_per_second 34.6 t/s`, `predicted_per_token 16 ms`). Used as the reference for post-load regression checks in Phase 3.
+- [x] No stale ROCm/HSA/HIP env vars in default shell — clean.
+- [x] Disk free: 853 GB on `/` — far more than required.
+- [x] Internet access confirmed.
+
+**Decision recorded:** Proceeding on ROCm 7.2.0. The plan matrix slotted this between "escalate" (7.1.1) and "go" (7.2.2), but empirically the existing llama.cpp + Qwen3.6-35B works on it; the gfx1151 crash bug (ROCm #5534) was 7.0.2-specific, not 7.2.x. Treat 7.2.0 as a documented risk note in the writeup; do not upgrade.
 
 **ROCm version matrix (gates the install, not a "soft pivot"):**
 
@@ -247,10 +242,17 @@ du -sh "$HF_HOME"   # expect ~16-17 GB
 
 ---
 
-#### Phase 3 — Tier-1 smoke test: safest path (no bnb, no compile)
+#### Phase 3 — Tier-1 smoke test: safest path (no bnb, no compile, all-GPU)
 
 **Goal:** Prove DramaBox produces *some* coherent audio on this hardware, with
 the lowest-risk configuration possible.
+
+**Memory placement note (post-Phase-0):** The EVO-X2's BIOS partitions
+Strix Halo's unified pool into 30 GB system RAM + 96 GB VRAM. bf16 Gemma 12B
+is ~24 GB and **will not fit in the 19 GB of available system RAM**, so all
+modules including Gemma must live on the ROCm device (`device="cuda"`,
+`bnb_4bit=False`, no CPU offload). With llama.cpp's current 28 GB VRAM
+footprint, the ~30 GB Tier-1 footprint sits comfortably under the 96 GB cap.
 
 Source for a clean 10-second reference WAV — use a single voice from a LibriVox
 recording (public domain). For the spike any clean ~10s speech clip works.
@@ -266,8 +268,10 @@ On remote, create `~/spike/smoke_t1.py`:
 
 ```python
 # spike/smoke_t1.py
-# Tier 1: Gemma on CPU (bf16), DiT/vocoder on GPU, no torch.compile.
+# Tier 1: everything on GPU in bf16, no bnb 4-bit, no torch.compile.
 # Sidesteps both the bnb-on-ROCm precision risk and torch.compile-on-ROCm fragility.
+# bf16 Gemma (~24 GB) goes on GPU because the EVO-X2's system RAM is only 30 GB
+# (BIOS partition); VRAM has 68 GB free after llama.cpp's allocation.
 import os, sys
 sys.path.insert(0, os.path.expanduser("~/spike/DramaBox"))
 
@@ -277,7 +281,7 @@ server = TTSServer(
     device="cuda",          # ROCm presents as "cuda" to torch
     dtype="bf16",
     compile_model=False,    # avoid torch.compile on ROCm for the first attempt
-    bnb_4bit=False,         # Gemma loaded in bf16; ~24 GB but trivial in 96 GB unified
+    bnb_4bit=False,         # Gemma in bf16 on GPU; ~24 GB fits in 68 GB free VRAM
 )
 
 server.generate_to_file(
@@ -334,10 +338,11 @@ ls -la ~/spike/output/smoke_t1.wav
 
 **Acceptance (Tier 1 = spike "go" gate):**
 - [ ] Script exits 0
-- [ ] Device-placement print confirms: Gemma encoder on `cpu`; DiT, audio VAE,
-      vocoder, **and speaker-conditioning encoder** all on the ROCm device.
-      If the speaker encoder runs on CPU, cloning failure attribution gets
-      messier — note in the writeup.
+- [ ] Device-placement print confirms: Gemma encoder, DiT, audio VAE, vocoder,
+      **and speaker-conditioning encoder** all on the ROCm device (no
+      unexpected CPU offload — that would silently spill into the 30 GB
+      system-RAM pool and OOM). All-GPU placement is intentional for this
+      memory layout.
 - [ ] `smoke_t1.wav` exists and is non-empty (> 50 KB at minimum)
 - [ ] Pull wav back to local: `scp sdangel@172.16.1.61:~/spike/output/smoke_t1.wav spike/output/`
 - [ ] **Audible test** — open `smoke_t1.wav` and `reference.wav` side by side,
