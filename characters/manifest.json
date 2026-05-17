@@ -1,0 +1,51 @@
+{
+  "_note": "Phase 3 placeholder cast. host_alice and host_ben are seeded with the bundled DramaBox sample WAVs (female_american.wav, male_old_movie.wav) so the pipeline is end-to-end runnable. Replace with WPM-screened LibriVox clips per docs/plans/2026-05-17-002 Phase 3 before shipping anything you'd publish.",
+  "characters": [
+    {
+      "id": "host_alice",
+      "role": "host",
+      "name": "Alice",
+      "description": "Mid-30s woman with a warm, conversational register. Laughs easily; not overly polished.",
+      "personality": "The audience surrogate. Curious, asks beginner questions without embarrassment, then follows up on the answers she half-understood. Allergic to false confidence — would rather say 'I don't know, that's why I'm asking' than fake expertise. Notices when something surprises her and says so. Slightly skeptical of grand claims; will push back gently on her co-host if a fact sounds too clean.",
+      "voice_ref": "characters/voices/host_alice.wav",
+      "voice_attributes": {
+        "gender": "female",
+        "age_range": "30-40",
+        "register": "warm, conversational",
+        "wpm_measured": null,
+        "source": "DramaBox bundled sample (female_american.wav) — placeholder; replace with LibriVox per Phase 3"
+      },
+      "prefix_examples": [
+        "A woman speaks warmly,",
+        "A woman speaks with curiosity,",
+        "She pauses,",
+        "She laughs,"
+      ],
+      "expertise_tags": ["generalist"],
+      "active": true
+    },
+    {
+      "id": "host_ben",
+      "role": "host",
+      "name": "Ben",
+      "description": "Late-30s man with a measured, slightly dry register. Doesn't raise his voice; precise diction.",
+      "personality": "The fact-checker. Comfortable saying 'actually, that's a common misconception' without being smug. Reaches for analogies when explaining something technical, then admits when the analogy breaks down. Quietly competitive — likes being the one who already read the paper. Will concede a point when Alice is right and means it.",
+      "voice_ref": "characters/voices/host_ben.wav",
+      "voice_attributes": {
+        "gender": "male",
+        "age_range": "35-45",
+        "register": "measured, dry",
+        "wpm_measured": null,
+        "source": "DramaBox bundled sample (male_old_movie.wav) — placeholder; replace with LibriVox per Phase 3"
+      },
+      "prefix_examples": [
+        "A man speaks calmly,",
+        "A man speaks thoughtfully,",
+        "He pauses,",
+        "He explains,"
+      ],
+      "expertise_tags": ["generalist"],
+      "active": true
+    }
+  ]
+}
