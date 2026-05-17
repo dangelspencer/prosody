@@ -201,9 +201,9 @@ Plan acceptance includes "user is logged in" as a precondition.
    after `claude -p` returns.
 
 **Acceptance:**
-- [ ] `schemas/scene.schema.json` is valid draft-07 (verify with `jq` + a JSON Schema tool)
-- [ ] `validate-scene.py scenes/hello-prosody.json` passes
-- [ ] Synthetic broken scene (missing speaker, dangling source_id) fails with a clear message
+- [x] `schemas/scene.schema.json` is valid draft-07 (verify with `jq` + a JSON Schema tool)
+- [x] `validate-scene.py scenes/hello-prosody.json` passes
+- [x] Synthetic broken scene (missing speaker, dangling source_id) fails with a clear message
 - [ ] Schema is round-trippable: `claude -p ... --json-schema "$(cat schemas/scene.schema.json)"` accepts it without error
 
 #### Phase 2 — DramaBox prompt linter
@@ -239,11 +239,11 @@ For v2 the cast is read from the scene itself (cast is embedded in scene
 per the schema).
 
 **Acceptance:**
-- [ ] `lint-dramabox.py scenes/hello-prosody.json` passes cleanly (after
+- [x] `lint-dramabox.py scenes/hello-prosody.json` passes cleanly (after
       the post-v1 prompt fixes that already landed in commit `6b0e359`)
-- [ ] Synthetic bad scene with one violation per rule produces exactly
+- [x] Synthetic bad scene with one violation per rule produces exactly
       that many error lines, mapped to the right line indices
-- [ ] Acronym warnings print but exit code is still 0 if no errors
+- [x] Acronym warnings print but exit code is still 0 if no errors
 
 #### Phase 3 — Voice sourcing: 2 hosts from LibriVox
 
@@ -374,9 +374,9 @@ scene line prompts; if any example is unsafe, Claude will produce unsafe
 prompts.
 
 **Acceptance:**
-- [ ] `manifest.json` parses
-- [ ] `voice_ref` paths exist
-- [ ] All `prefix_examples` for both characters pass `lint-dramabox.py`
+- [x] `manifest.json` parses
+- [x] `voice_ref` paths exist
+- [x] All `prefix_examples` for both characters pass `lint-dramabox.py`
       when injected into a probe scene
 - [ ] `voice_attributes.gender` matches what the voice actually sounds
       like (sanity check by ear)
@@ -422,9 +422,9 @@ The `--explicit` flag from the original brainstorm spec works here; it
 short-circuits the scoring and lets the user force a specific cast.
 
 **Acceptance:**
-- [ ] `python lib/cast-from-topic.py "any topic"` emits both hosts as JSON
-- [ ] `--explicit host_alice` emits just Alice
-- [ ] `--explicit nonexistent_id` exits 1
+- [x] `python lib/cast-from-topic.py "any topic"` emits both hosts as JSON
+- [x] `--explicit host_alice` emits just Alice
+- [x] `--explicit nonexistent_id` exits 1
 
 #### Phase 6 — Prompt files
 
@@ -487,10 +487,10 @@ the brainstorm spec's draft; key sections:
 - Output instruction (return JSON matching the schema; nothing else)
 
 **Acceptance:**
-- [ ] Both files exist, render as valid markdown.
-- [ ] Their combined length fits comfortably in Claude's system-prompt
+- [x] Both files exist, render as valid markdown.
+- [x] Their combined length fits comfortably in Claude's system-prompt
       budget (< 8 KB total).
-- [ ] Every example prompt inside the files passes `lint-dramabox.py` when
+- [x] Every example prompt inside the files passes `lint-dramabox.py` when
       extracted and run through the linter (no self-contradiction).
 
 #### Phase 7 — Script generation orchestrator (`lib/generate-script.sh`)
@@ -624,10 +624,10 @@ echo "show notes written: $OUT"
 ```
 
 **Acceptance:**
-- [ ] Produces `show-notes.md` from a valid scene.json
-- [ ] Speaker names (`Alice`, not `host_alice`) are used in the transcript
-- [ ] Source citations `[s1,s2]` appear inline on lines that have them
-- [ ] Bibliography at the bottom includes all sources with their key_facts
+- [x] Produces `show-notes.md` from a valid scene.json
+- [x] Speaker names (`Alice`, not `host_alice`) are used in the transcript
+- [x] Source citations `[s1,s2]` appear inline on lines that have them
+- [x] Bibliography at the bottom includes all sources with their key_facts
 
 #### Phase 9 — Script-gen entrypoint (`./prosody-script`)
 
@@ -672,7 +672,7 @@ what command to run after script-gen succeeds.
 **Acceptance:**
 - [ ] `./prosody-script "what is a pencil"` produces a valid scene.json
       and a show-notes.md in ~5-20 min (depends on Claude's research depth).
-- [ ] Same topic string twice produces the same slug (deterministic).
+- [x] Same topic string twice produces the same slug (deterministic).
 - [ ] Re-running with an existing scene.json overwrites it (no warning;
       the user opted in by running the command).
 - [ ] Exit code is non-zero if either the validator or the linter rejects
@@ -746,7 +746,7 @@ hosts — cleaner.)
       on remote) syncs cleanly and renders without error.
 - [ ] Second render is fast — sync overwrites the same files, no other
       changes needed.
-- [ ] `validate-scene.py` rejects an absolute path or a path outside
+- [x] `validate-scene.py` rejects an absolute path or a path outside
       `characters/voices/`.
 
 #### Phase 11 — End-to-end acceptance run
@@ -887,13 +887,13 @@ as an internal fast path. No external API; CLI only.
       `scene.json` + `show-notes.md`.
 - [ ] `./prosody-render episodes/<slug>/scene.json` produces an
       `episode.mp3`. Same v1 behavior, now with voice sync up to khazad.
-- [ ] The cast manifest has 2 hosts with real voice references stored
+- [x] The cast manifest has 2 hosts with real voice references stored
       under `characters/voices/` in the repo.
-- [ ] Each cast entry has BOTH `description` (physical/voice) and
+- [x] Each cast entry has BOTH `description` (physical/voice) and
       `personality` (behavior/perspective) fields, both substantive.
-- [ ] The linter catches all 7 hard rules and warns on bare lowercase
+- [x] The linter catches all 7 hard rules and warns on bare lowercase
       acronyms.
-- [ ] The scene validator catches dangling speaker/source_id refs and
+- [x] The scene validator catches dangling speaker/source_id refs and
       missing voice_ref files.
 - [ ] An episode-quality A/B against the v1 `hello-prosody.mp3`: cadence
       is more podcast-paced; no prefix leaks; no acronym mispronunciation.
@@ -902,18 +902,18 @@ as an internal fast path. No external API; CLI only.
 
 - [ ] One full run (script-gen + render + stitch, 12-line script) under
       $3 and under 45 min on the EVO-X2.
-- [ ] No new `sudo` invocations anywhere.
-- [ ] Per-line idempotency from v1 is preserved.
-- [ ] `claude -p` is invoked with `bypassPermissions` only because the
+- [x] No new `sudo` invocations anywhere.
+- [x] Per-line idempotency from v1 is preserved.
+- [x] `claude -p` is invoked with `bypassPermissions` only because the
       tool whitelist is `WebSearch,WebFetch,Read` (no mutation tools).
 
 ### Quality Gates
 
 - [ ] `lint-dramabox.py scenes/hello-prosody.json` passes cleanly.
-- [ ] `validate-scene.py scenes/hello-prosody.json` passes cleanly.
-- [ ] Every `prefix_examples` entry in `manifest.json` passes the linter
+- [x] `validate-scene.py scenes/hello-prosody.json` passes cleanly.
+- [x] Every `prefix_examples` entry in `manifest.json` passes the linter
       when probed through a synthetic scene.
-- [ ] One commit per logical unit (target: 7-10 commits across the plan,
+- [x] One commit per logical unit (target: 7-10 commits across the plan,
       one per phase, with the scene-schema commit coming first since
       everything else depends on it).
 
