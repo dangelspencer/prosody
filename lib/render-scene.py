@@ -33,12 +33,14 @@ from pathlib import Path
 
 REMOTE = os.environ.get("PROSODY_REMOTE", "sdangel@172.16.1.61")
 REMOTE_PROSODY = "~/prosody"
+REMOTE_PROSODY_ABS = "/home/sdangel/prosody"
 REMOTE_SERVER = f"{REMOTE_PROSODY}/lib/dramabox-server.py"
 REMOTE_EPISODES = f"{REMOTE_PROSODY}/episodes"
 REMOTE_VENV_PY = f"{REMOTE_PROSODY}/venv/bin/python"
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 LOCAL_SERVER = REPO_ROOT / "lib" / "dramabox-server.py"
+VOICE_PREFIX = "characters/voices/"
 
 
 # ---------------------------------------------------------------------------
@@ -99,6 +101,34 @@ def _pull_wav(remote_path: str, local_path: Path) -> None:
         )
 
 
+def _sync_voices() -> None:
+    """tar | ssh tar -x — push characters/voices/ to ~/prosody/characters/voices/.
+
+    Idempotent: tar overwrites in place. Cheap (~600 KB total per host) so
+    we run it every render rather than tracking remote state.
+    """
+    voices = REPO_ROOT / "characters" / "voices"
+    if not voices.is_dir():
+        return  # bootstrap state: no voices in the repo yet
+    cmd = (
+        f"tar -cf - -C {shlex.quote(str(REPO_ROOT))} characters/voices "
+        f"| ssh {REMOTE} 'mkdir -p {REMOTE_PROSODY}/characters && "
+        f"tar -xf - -C {REMOTE_PROSODY}/'"
+    )
+    subprocess.run(["bash", "-c", cmd], check=True)
+    ok(f"synced {len(list(voices.glob('*.wav')))} voice ref(s) to {REMOTE}")
+
+
+def _to_remote_voice_path(voice_ref: str) -> str:
+    """Translate a repo-relative voice_ref to its absolute path on khazad."""
+    if not voice_ref.startswith(VOICE_PREFIX):
+        raise SystemExit(
+            f"voice_ref must be repo-relative starting with {VOICE_PREFIX!r}: "
+            f"got {voice_ref!r}"
+        )
+    return f"{REMOTE_PROSODY_ABS}/{voice_ref}"
+
+
 # ---------------------------------------------------------------------------
 # Validation — fail loudly BEFORE spending 15s on a model load.
 
@@ -127,7 +157,12 @@ def _load_scene(path: Path) -> Scene:
 
 
 def _validate(scene: Scene) -> dict[str, dict]:
-    """Build a speaker_id -> cast lookup; verify references are sane."""
+    """Build a speaker_id -> cast lookup; verify references are sane.
+
+    Voice references are checked against the local repo. The sync step
+    (`_sync_voices`) is responsible for putting them on the remote at the
+    matching path; we trust the sync.
+    """
     cast = {}
     for c in scene.cast:
         for k in ("id", "voice_ref"):
@@ -145,16 +180,16 @@ def _validate(scene: Scene) -> dict[str, dict]:
                 f"({sorted(cast)})"
             )
 
-    # Probe the remote for each unique voice_ref. Fast — a single ssh test.
     refs = sorted({c["voice_ref"] for c in cast.values()})
-    test_cmd = " && ".join(f"test -f {shlex.quote(r)}" for r in refs)
-    if _ssh(test_cmd, check=False).returncode != 0:
-        # Find which one is missing — one extra ssh round-trip but worth it
-        # for a clear error message.
-        for r in refs:
-            if not _remote_file_exists(r):
-                raise SystemExit(f"voice_ref does not exist on remote: {r}")
-        raise SystemExit("voice_ref check failed but couldn't isolate which")
+    for r in refs:
+        if not r.startswith(VOICE_PREFIX):
+            raise SystemExit(
+                f"voice_ref must be repo-relative starting with {VOICE_PREFIX!r}: "
+                f"got {r!r}"
+            )
+        local = REPO_ROOT / r
+        if not local.is_file():
+            raise SystemExit(f"voice_ref file missing from repo: {local}")
     ok(f"validated {len(scene.cast)} cast / {len(scene.lines)} lines / "
        f"{len(refs)} voice refs")
     return cast
@@ -183,6 +218,9 @@ def render(scene_path: Path) -> int:
     _push_server()
     _ssh(f"mkdir -p {remote_seg}")
     ok("pushed lib/dramabox-server.py")
+
+    step("sync voice references")
+    _sync_voices()
 
     step("spawn warm server (15+ s init)")
     proc = subprocess.Popen(
@@ -219,7 +257,7 @@ def render(scene_path: Path) -> int:
             req = {
                 "command": "render",
                 "prompt": line["prompt"],
-                "voice_ref": speaker["voice_ref"],
+                "voice_ref": _to_remote_voice_path(speaker["voice_ref"]),
                 "output": remote_path,
                 "seed": line.get("seed", 42),
                 "watermark": line.get("watermark", True),

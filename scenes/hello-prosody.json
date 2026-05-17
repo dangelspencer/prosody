@@ -1,43 +1,47 @@
 {
   "title": "Hello, prosody",
-  "description": "A brief two-voice test scene to validate the v1 rendering pipeline end-to-end. Speakers are placeholder bundled DramaBox samples; real cast voices come in a later plan.",
+  "description": "A brief two-voice test scene to validate the v1 rendering pipeline end-to-end, now wired to the v2 character manifest (repo-relative voice references, synced to remote on render).",
   "cast": [
     {
-      "id": "host_a",
-      "name": "Host A",
-      "voice_ref": "/home/sdangel/spike/DramaBox/assets/voices/male_old_movie.wav",
+      "id": "host_ben",
+      "name": "Ben",
+      "description": "Late-30s man with a measured, slightly dry register.",
+      "personality": "The fact-checker.",
+      "voice_ref": "characters/voices/host_ben.wav",
       "voice_attributes": {"gender": "male"}
     },
     {
-      "id": "host_b",
-      "name": "Host B",
-      "voice_ref": "/home/sdangel/spike/DramaBox/assets/voices/female_american.wav",
+      "id": "host_alice",
+      "name": "Alice",
+      "description": "Mid-30s woman with a warm, conversational register.",
+      "personality": "The audience surrogate.",
+      "voice_ref": "characters/voices/host_alice.wav",
       "voice_attributes": {"gender": "female"}
     }
   ],
   "lines": [
     {
-      "speaker": "host_a",
+      "speaker": "host_ben",
       "prompt": "A man speaks warmly, \"Welcome to the very first episode of prosody.\" He pauses. \"If you're hearing this, the v1 pipeline works.\"",
       "transcript": "Welcome to the very first episode of prosody. If you're hearing this, the v1 pipeline works.",
       "pause_after_ms": 400
     },
     {
-      "speaker": "host_b",
+      "speaker": "host_alice",
       "prompt": "A woman speaks with curiosity, \"So how does this actually work? You ran one command and a few minutes later we're talking?\"",
       "transcript": "So how does this actually work? You ran one command and a few minutes later we're talking?",
       "pause_after_ms": 300
     },
     {
-      "speaker": "host_a",
+      "speaker": "host_ben",
       "prompt": "He explains, \"A model on a remote box rendered each of our lines, one at a time.\" He chuckles. \"Then a stitching step combined them with silence between us, so we sound like a real conversation.\"",
       "transcript": "A model on a remote box rendered each of our lines, one at a time. Then a stitching step combined them with silence between us, so we sound like a real conversation.",
       "pause_after_ms": 350
     },
     {
-      "speaker": "host_b",
+      "speaker": "host_alice",
       "prompt": "She laughs, \"Hahaha, so we're not actually talking right now.\" She pauses. \"We're just two warm starts on the same machine.\"",
-      "transcript": "Haha, so we're not actually talking right now. We're just two warm starts on the same machine.",
+      "transcript": "Hahaha, so we're not actually talking right now. We're just two warm starts on the same machine.",
       "pause_after_ms": 250
     }
   ]
