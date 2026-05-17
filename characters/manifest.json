@@ -18,8 +18,8 @@
       "prefix_examples": [
         "A woman speaks warmly,",
         "A woman speaks with curiosity,",
-        "She pauses,",
-        "She laughs,"
+        "A woman speaks after a moment,",
+        "A woman speaks with a laugh,"
       ],
       "expertise_tags": ["generalist"],
       "active": true
@@ -41,8 +41,8 @@
       "prefix_examples": [
         "A man speaks calmly,",
         "A man speaks thoughtfully,",
-        "He pauses,",
-        "He explains,"
+        "A man speaks dryly,",
+        "A man speaks under his breath,"
       ],
       "expertise_tags": ["generalist"],
       "active": true

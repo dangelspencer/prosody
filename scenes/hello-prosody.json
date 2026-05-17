@@ -34,13 +34,13 @@
     },
     {
       "speaker": "host_ben",
-      "prompt": "He explains, \"A model on a remote box rendered each of our lines, one at a time.\" He chuckles. \"Then a stitching step combined them with silence between us, so we sound like a real conversation.\"",
+      "prompt": "A man speaks calmly, \"A model on a remote box rendered each of our lines, one at a time.\" He chuckles. \"Then a stitching step combined them with silence between us, so we sound like a real conversation.\"",
       "transcript": "A model on a remote box rendered each of our lines, one at a time. Then a stitching step combined them with silence between us, so we sound like a real conversation.",
       "pause_after_ms": 350
     },
     {
       "speaker": "host_alice",
-      "prompt": "She laughs, \"Hahaha, so we're not actually talking right now.\" She pauses. \"We're just two warm starts on the same machine.\"",
+      "prompt": "A woman speaks with a laugh, \"Hahaha, so we're not actually talking right now.\" She pauses. \"We're just two warm starts on the same machine.\"",
       "transcript": "Hahaha, so we're not actually talking right now. We're just two warm starts on the same machine.",
       "pause_after_ms": 250
     }

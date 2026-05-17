@@ -48,12 +48,17 @@ The episode's cast will be provided in the user message under the
 The DramaBox prompt format rules from the appended system prompt are
 non-negotiable. Every `lines[].prompt` must:
 
-- Open with `A (man|woman) speaks ...` or `(He|She|They) <verb>, ...`.
-  Never open with `A (man|woman) <non-speaks verb> ...` — that exact form
-  gets vocalized into the audio.
+- Open with `A (man|woman) speaks <adverb>, "..."`. This is the ONLY safe
+  opening prefix form — v2 listening showed pronoun-verb openers
+  (`She pauses,`, `He explains,`) leak into the audio stochastically.
+  Use varied adverbs (`warmly`, `dryly`, `skeptically`, `with curiosity`,
+  `with a laugh`, `after a moment`, `under his breath`) for stylistic
+  range inside this fixed shape.
+- Pronoun-verb action directions (`She laughs,`, `He pauses,`) are OK
+  BETWEEN quoted sections within a line, just not as the opener.
 - End at the last closing quote. No trailing description.
-- Use gender-consistent pronouns matching the speaker's
-  `voice_attributes.gender`.
+- Use gender-consistent pronouns in any mid-line directions, matching
+  the speaker's `voice_attributes.gender`.
 - Spell acronyms phonetically inside quotes, or substitute natural-language
   equivalents. `"F F M peg"` not `"ffmpeg"`.
 - Not contain markdown punctuation.

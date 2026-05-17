@@ -11,31 +11,48 @@ produces audio defects you cannot fix in post.
 The opening `<speaker description>` is REQUIRED.
 The line MUST end at the last closing quote mark. No trailing description.
 
-## ⚠️ Allowed speaker-description forms
+## ⚠️ Allowed opening prefix form (post-v2 empirical finding)
 
-Only TWO grammars reliably stay out of the audio. Use one of these to open
-every line:
+Every line MUST open with this exact shape, with no other variation:
 
-    GOOD:   A (man|woman) speaks [adverb],   ← canonical DramaBox form
-    GOOD:   (He|She|They) <verb>,            ← pronoun + any verb
+    A (man|woman) speaks <adverb>, "<dialogue>"
 
-    BAD:    A (man|woman) <non-speaks verb>, ← gets vocalized into the audio
-            e.g. "A woman responds with curiosity,"  ← DO NOT WRITE THIS
+The adverb slot is where stylistic range lives. Vary it widely to match
+the line's intent:
 
-If you want to express "responds with curiosity" or "explains" or "asks",
-use the pronoun form: "She responds with curiosity," — NOT "A woman responds
-with curiosity,". The asymmetry is real; we measured it.
+    A woman speaks warmly,
+    A man speaks dryly,
+    A woman speaks skeptically,
+    A man speaks thoughtfully,
+    A woman speaks with curiosity,
+    A man speaks with a laugh,
+    A woman speaks after a moment,
+    A man speaks under his breath,
+    A woman speaks quietly,
+    A man speaks with a sigh,
+
+The shape `<Pronoun> <verb>,` (e.g. `She pauses,` `He explains,`) is NOT
+allowed as an opener. v2 listening showed it leaks into the audio
+stochastically — same opener clean in one line and vocalized in another.
+The canonical `A (man|woman) speaks [adverb],` form is the only opener
+shape we measured to be 100% reliable.
+
+If you want the energy of `She speaks with curiosity,` — use exactly that
+phrasing INSIDE the canonical shape: `A woman speaks with curiosity,`.
 
 ## Action directions mid-line
 
-Between dialogue sections you can use short action directions in the same
-two grammars:
+BETWEEN quoted dialogue sections (not as the opener), you may use short
+action directions in either of these shapes:
 
     "Hello." She laughs, "What a day."
     "Hold on." He pauses, "Let me think."
     "Right." They continue, "And then..."
 
-Action directions are NOT a place to dump description. Keep them to 2-4 words.
+Mid-line directions appear to render cleanly. Keep them to 2-4 words; do
+NOT dump description here. The opening-prefix rule above is the strict
+one — mid-line directions are the relief valve for register changes
+within a line.
 
 ## Sounds inside quotes
 
@@ -80,11 +97,14 @@ pronouns (she/her). Mirror for men. Do not mix.
 
     A woman speaks warmly, "Welcome to the show."
 
-    He pauses, "Let me think about that."
+    A man speaks thoughtfully, "Let me think about that."
 
     A man speaks calmly, "It works like this." He chuckles, "Most of the
     time."
 
-    She laughs, "Hahaha, what a mess." She continues, "But it's our mess."
+    A woman speaks with a laugh, "Hahaha, what a mess." She continues,
+    "But it's our mess."
 
-Every line you produce must look like one of these in shape.
+Every line you produce must open with `A (man|woman) speaks <adverb>,`.
+Mid-line action directions in pronoun-verb form are OK between quotes;
+they are not OK as the opener.

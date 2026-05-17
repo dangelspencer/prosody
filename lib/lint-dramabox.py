@@ -113,23 +113,30 @@ def _split_in_out_quotes(prompt: str) -> tuple[str, list[str]]:
     return ("".join(outside_parts), inside)
 
 
-def _check_prefix(prompt: str, cast_names: set[str]) -> str | None:
+def _check_prefix(prompt: str) -> tuple[str | None, str | None]:
+    """Return (error, warning) — at most one of each.
+
+    Per docs/notes/v2-learnings.md §1: only `A (man|woman) speaks <adverb>,`
+    is empirically 100% reliable as the OPENING prefix. Pronoun-verb
+    openers (`She pauses,`) leak stochastically; we still allow them but
+    warn so the user knows the risk. Any other shape is an error.
+    """
     if A_GENDER_SPEAKS.match(prompt):
-        return None
+        return (None, None)
     if PRONOUN_OPENER.match(prompt):
-        return None
-    # Named opener: "Alice speaks ...", "Ben responds ..." — accept only if
-    # the first token matches a known cast member name AND grammar is sane.
-    m = re.match(r"^([A-Z][a-z]+)\s+\w+", prompt)
-    if m and m.group(1) in cast_names:
-        return None
+        return (
+            None,
+            "pronoun-verb opener — v2 listening showed these leak into "
+            "audio stochastically; safer to use 'A (man|woman) speaks "
+            "<adverb>,' form",
+        )
     return (
-        "prefix grammar — must open with 'A (man|woman) speaks ...', "
-        "'(He|She|They) <verb> ...', or '<CastName> <verb> ...'"
+        "prefix grammar — opener must be 'A (man|woman) speaks <adverb>, ...'",
+        None,
     )
 
 
-def _lint_line(line: dict, speaker: dict | None, cast_names: set[str]) -> tuple[list[str], list[str]]:
+def _lint_line(line: dict, speaker: dict | None) -> tuple[list[str], list[str]]:
     errors: list[str] = []
     warnings: list[str] = []
     prompt = line.get("prompt", "")
@@ -151,10 +158,12 @@ def _lint_line(line: dict, speaker: dict | None, cast_names: set[str]) -> tuple[
     if not stripped.endswith('"'):
         errors.append("trailing speaker description — prompt must end at a closing quote")
 
-    # R1: prefix grammar
-    err = _check_prefix(prompt, cast_names)
+    # R1: prefix grammar (canonical-only is enforced; pronoun-verb opener warns)
+    err, warn = _check_prefix(prompt)
     if err:
         errors.append(err)
+    if warn:
+        warnings.append(warn)
 
     outside, inside_list = _split_in_out_quotes(prompt)
     inside_joined = " ".join(inside_list)
@@ -225,13 +234,12 @@ def lint(scene_path: Path) -> int:
         return 1
 
     cast_by_id = {c["id"]: c for c in scene.get("cast", []) if isinstance(c, dict) and "id" in c}
-    cast_names = {c["name"] for c in cast_by_id.values() if "name" in c}
 
     total_errors = 0
     total_warnings = 0
     for i, line in enumerate(scene.get("lines", [])):
         speaker = cast_by_id.get(line.get("speaker"))
-        errors, warnings = _lint_line(line, speaker, cast_names)
+        errors, warnings = _lint_line(line, speaker)
         for w in warnings:
             print(f"lint-dramabox: line {i}: warning: {w}", file=sys.stderr)
             total_warnings += 1
