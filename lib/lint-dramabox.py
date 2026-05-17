@@ -1,0 +1,195 @@
+"""
+lint-dramabox — encode DramaBox prompt-format failure modes as hard rules.
+
+Reads a scene.json. For each lines[].prompt, applies the rules below.
+
+HARD RULES (errors, exit 1):
+  R1. Prefix grammar: prompt must open with one of
+      - "A (man|woman) speaks ..."
+      - "(He|She|They) <verb> ..."
+      - "(Name) <verb-with-speaks-grammar> ..."  -- only when Name is a cast.name
+      Anything else gets vocalized (see docs/notes/v1-learnings.md §1).
+  R2. Prompt must end at a closing quote (no trailing speaker description).
+  R3. Must contain at least one quoted dialogue section.
+  R4. Forbidden words inside quotes: ahem, pfft, sigh(s), gasp(s), cough(s).
+  R5. No markdown punctuation: *, _, `, # anywhere in prompt.
+  R6. Split laughs: 'Ha ha', 'ha ha' etc. should be 'Hahaha'.
+  R7. Gender consistency: if speaker is female, outside-quotes must not
+      contain he, him, his, man, boy, guy. Mirror for male.
+
+WARNINGS (printed, not fatal):
+  W8. Bare lowercase acronyms inside quotes (ffmpeg, jq, json, api, mp3, llm, tts).
+
+Usage:
+    python lib/lint-dramabox.py path/to/scene.json
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+
+FORBIDDEN_IN_QUOTES = re.compile(
+    r"\b(ahem|pfft|sighs?|gasps?|coughs?)\b", re.IGNORECASE
+)
+MARKDOWN_CHARS = re.compile(r"[*_`#]")
+SPLIT_LAUGH = re.compile(r"\b[Hh]a([ \-][Hh]a)+\b")
+BARE_ACRONYMS = re.compile(
+    r"\b(ffmpeg|jq|json|api|mp3|llm|tts|cli|sql|http|https|url|sdk|gpu|cpu|ram|ssh)\b"
+)
+
+MALE_TOKENS = re.compile(r"\b(he|him|his|man|boy|guy)\b", re.IGNORECASE)
+FEMALE_TOKENS = re.compile(r"\b(she|her|hers|woman|girl|gal)\b", re.IGNORECASE)
+
+PRONOUN_OPENER = re.compile(r"^(He|She|They)\s+\w+")
+A_GENDER_SPEAKS = re.compile(r"^A\s+(man|woman)\s+speaks\b", re.IGNORECASE)
+
+
+def _split_in_out_quotes(prompt: str) -> tuple[str, list[str]]:
+    """Return (outside_quotes_concat, [inside_quotes,...])."""
+    inside: list[str] = []
+    outside_parts: list[str] = []
+    cur: list[str] = []
+    in_q = False
+    for ch in prompt:
+        if ch == '"':
+            if in_q:
+                inside.append("".join(cur))
+            else:
+                outside_parts.append("".join(cur))
+            cur = []
+            in_q = not in_q
+            continue
+        cur.append(ch)
+    if not in_q:
+        outside_parts.append("".join(cur))
+    else:
+        # Unterminated — caller will catch via R2/R3
+        inside.append("".join(cur))
+    return ("".join(outside_parts), inside)
+
+
+def _check_prefix(prompt: str, cast_names: set[str]) -> str | None:
+    if A_GENDER_SPEAKS.match(prompt):
+        return None
+    if PRONOUN_OPENER.match(prompt):
+        return None
+    # Named opener: "Alice speaks ...", "Ben responds ..." — accept only if
+    # the first token matches a known cast member name AND grammar is sane.
+    m = re.match(r"^([A-Z][a-z]+)\s+\w+", prompt)
+    if m and m.group(1) in cast_names:
+        return None
+    return (
+        "prefix grammar — must open with 'A (man|woman) speaks ...', "
+        "'(He|She|They) <verb> ...', or '<CastName> <verb> ...'"
+    )
+
+
+def _lint_line(line: dict, speaker: dict | None, cast_names: set[str]) -> tuple[list[str], list[str]]:
+    errors: list[str] = []
+    warnings: list[str] = []
+    prompt = line.get("prompt", "")
+    if not prompt:
+        errors.append("prompt is empty")
+        return errors, warnings
+
+    # R5: markdown punctuation
+    if MARKDOWN_CHARS.search(prompt):
+        errors.append("contains markdown punctuation (*, _, `, #)")
+
+    # R3: must contain a quoted section
+    n_quotes = prompt.count('"')
+    if n_quotes < 2:
+        errors.append("missing dialogue — no quoted section found")
+
+    # R2: must end at a closing quote
+    stripped = prompt.rstrip()
+    if not stripped.endswith('"'):
+        errors.append("trailing speaker description — prompt must end at a closing quote")
+
+    # R1: prefix grammar
+    err = _check_prefix(prompt, cast_names)
+    if err:
+        errors.append(err)
+
+    outside, inside_list = _split_in_out_quotes(prompt)
+    inside_joined = " ".join(inside_list)
+
+    # R4: forbidden words inside quotes
+    m = FORBIDDEN_IN_QUOTES.search(inside_joined)
+    if m:
+        errors.append(f"forbidden vocalization inside quotes: {m.group(0)!r}")
+
+    # R6: split laughs anywhere
+    m = SPLIT_LAUGH.search(prompt)
+    if m:
+        errors.append(f"split laugh {m.group(0)!r} — use 'Hahaha' instead")
+
+    # R7: gender consistency (outside-quotes only)
+    if speaker:
+        gender = (speaker.get("voice_attributes") or {}).get("gender")
+        if gender == "female":
+            m = MALE_TOKENS.search(outside)
+            if m:
+                errors.append(
+                    f"gender mismatch — female speaker but outside-quotes contains {m.group(0)!r}"
+                )
+        elif gender == "male":
+            m = FEMALE_TOKENS.search(outside)
+            if m:
+                errors.append(
+                    f"gender mismatch — male speaker but outside-quotes contains {m.group(0)!r}"
+                )
+
+    # W8: bare acronyms (warning)
+    for am in BARE_ACRONYMS.finditer(inside_joined):
+        warnings.append(f"bare acronym {am.group(0)!r} will be vocalized as a word")
+
+    return errors, warnings
+
+
+def lint(scene_path: Path) -> int:
+    try:
+        scene = json.loads(scene_path.read_text())
+    except json.JSONDecodeError as e:
+        print(f"lint-dramabox: scene is not valid JSON: {e}", file=sys.stderr)
+        return 1
+
+    cast_by_id = {c["id"]: c for c in scene.get("cast", []) if isinstance(c, dict) and "id" in c}
+    cast_names = {c["name"] for c in cast_by_id.values() if "name" in c}
+
+    total_errors = 0
+    total_warnings = 0
+    for i, line in enumerate(scene.get("lines", [])):
+        speaker = cast_by_id.get(line.get("speaker"))
+        errors, warnings = _lint_line(line, speaker, cast_names)
+        for w in warnings:
+            print(f"lint-dramabox: line {i}: warning: {w}", file=sys.stderr)
+            total_warnings += 1
+        for e in errors:
+            print(f"lint-dramabox: line {i}: {e}", file=sys.stderr)
+            total_errors += 1
+
+    if total_errors:
+        print(f"lint-dramabox: FAIL  {total_errors} error(s), {total_warnings} warning(s)",
+              file=sys.stderr)
+        return 1
+    print(f"lint-dramabox: OK    0 errors, {total_warnings} warning(s)", file=sys.stderr)
+    return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("scene", type=Path)
+    args = ap.parse_args()
+    if not args.scene.exists():
+        print(f"lint-dramabox: no such file: {args.scene}", file=sys.stderr)
+        return 1
+    return lint(args.scene)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
