@@ -1,0 +1,36 @@
+{
+  "title": "Voice smoke test",
+  "description": "One line per host voice. Use this to confirm DramaBox cleanly clones each reference in characters/voices/ — render, then compare the rendered audio to the original 13s reference clip by ear. Per docs/plans/2026-05-17-002 Phase 3.",
+  "cast": [
+    {
+      "id": "host_alice",
+      "name": "Alice",
+      "description": "Mid-30s woman with a warm, conversational register.",
+      "personality": "The audience surrogate.",
+      "voice_ref": "characters/voices/host_alice.wav",
+      "voice_attributes": {"gender": "female"}
+    },
+    {
+      "id": "host_ben",
+      "name": "Ben",
+      "description": "Late-30s man with a measured, slightly dry register.",
+      "personality": "The fact-checker.",
+      "voice_ref": "characters/voices/host_ben.wav",
+      "voice_attributes": {"gender": "male"}
+    }
+  ],
+  "lines": [
+    {
+      "speaker": "host_alice",
+      "prompt": "A woman speaks warmly, \"This is the voice smoke test for Alice.\" She pauses. \"If the rendered audio sounds like the reference clip, the clone is working.\"",
+      "transcript": "This is the voice smoke test for Alice. If the rendered audio sounds like the reference clip, the clone is working.",
+      "pause_after_ms": 400
+    },
+    {
+      "speaker": "host_ben",
+      "prompt": "A man speaks calmly, \"And this is Ben, the second voice.\" He pauses. \"Same test, different reference.\"",
+      "transcript": "And this is Ben, the second voice. Same test, different reference.",
+      "pause_after_ms": 400
+    }
+  ]
+}
