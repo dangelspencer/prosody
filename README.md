@@ -146,6 +146,8 @@ The linter (`lib/lint-dramabox.py`) enforces 1 and warns on 2. The voice manifes
 
 **Script-gen fails with "ERROR claude -p produced no usable scene".** Check `episodes/<slug>/claude-raw.json` for the actual response. The script probes `.result` / `.structured_output` / whole-payload for the structured output; if Claude Code changes its wrapper shape, patch the `jq` extraction in `lib/generate-script.sh`.
 
+**`claude -p` exhausted its budget mid-research.** `--max-budget-usd` is a hard kill — when the cap is hit, Claude exits immediately with no warning to the model and no chance to finalize. If this fires before the scene is written, you've paid the budget for nothing. Bump it: `PROSODY_BUDGET=5 ./prosody-script "..."`. If it keeps firing at the same spend, Claude is over-researching; tighten `prompts/research-prefix.md` to cap web_fetch calls (e.g. "use at most 5 web_fetch calls total").
+
 **Lint or validate fails on a generated scene.** Read the error, edit `prompts/research-prefix.md` to teach Claude the rule more emphatically, re-run. No auto-retry — by design, since each retry costs API credits.
 
 **Render dies during warm-server init.** Check `~/prosody/logs/` on khazad for stderr. The most common cause is llama.cpp eating GPU memory; the spike documented coexistence works but is bursty.
