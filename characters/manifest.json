@@ -1,5 +1,5 @@
 {
-  "_note": "Phase 3 placeholder cast. host_alice and host_ben are seeded with the bundled DramaBox sample WAVs (female_american.wav, male_old_movie.wav) so the pipeline is end-to-end runnable. Replace with WPM-screened LibriVox clips per docs/plans/2026-05-17-002 Phase 3 before shipping anything you'd publish.",
+  "_note": "Phase 3 cast: LibriVox public-domain solo readings, 13s middle-of-chapter clips at 24 kHz mono. WPM is the whisper-transcribed clip cadence; both fall outside the plan's 150-180 podcast target (Alice clip is dialogue-dense, Ben clip is a measured Tolstoy passage). Smoke-test via scenes/voice-smoke-test.json before relying on these for a real episode.",
   "characters": [
     {
       "id": "host_alice",
@@ -12,8 +12,8 @@
         "gender": "female",
         "age_range": "30-40",
         "register": "warm, conversational",
-        "wpm_measured": null,
-        "source": "DramaBox bundled sample (female_american.wav) — placeholder; replace with LibriVox per Phase 3"
+        "wpm_measured": 217,
+        "source": "LibriVox: Karen Savage reading Anne of Green Gables Ch.3 (Lucy Maud Montgomery, 1908). 13s clip from ~3:52 of chapter. https://archive.org/details/anne_greengables_librivox"
       },
       "prefix_examples": [
         "A woman speaks warmly,",
@@ -35,8 +35,8 @@
         "gender": "male",
         "age_range": "35-45",
         "register": "measured, dry",
-        "wpm_measured": null,
-        "source": "DramaBox bundled sample (male_old_movie.wav) — placeholder; replace with LibriVox per Phase 3"
+        "wpm_measured": 120,
+        "source": "LibriVox: David Barnes reading What I Believe Ch.1 (Leo Tolstoy, trans. Constantine Popoff, 1885). 13s clip from ~6:26 of chapter. https://archive.org/details/whatibelieve_1101_librivox"
       },
       "prefix_examples": [
         "A man speaks calmly,",
