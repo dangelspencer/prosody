@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# prosody-render
+#
+# v1 entrypoint. Takes a scene.json, renders each line via the remote
+# DramaBox warm-server on khazad, stitches the wavs into a loudness-
+# normalized episode.mp3.
+#
+# Usage:
+#   ./prosody-render scenes/hello-prosody.json
+#   ./prosody-render path/to/scene.json
+#   ./prosody-render episodes/<slug>/scene.json    (resumes existing)
+
+set -euo pipefail
+
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCENE="${1:?usage: prosody-render <path/to/scene.json>}"
+
+[ -f "$SCENE" ] || { echo "no such file: $SCENE" >&2; exit 1; }
+
+# Derive slug: if the file is named `scene.json`, use its parent dir's name;
+# otherwise use the file's basename without `.json`.
+fname="$(basename "$SCENE")"
+if [ "$fname" = "scene.json" ]; then
+  SLUG="$(basename "$(dirname "$SCENE")")"
+else
+  SLUG="${fname%.json}"
+fi
+EP_DIR="$REPO/episodes/$SLUG"
+
+# Stage scene at episodes/<slug>/scene.json if it isn't already there.
+mkdir -p "$EP_DIR"
+if [ "$(cd "$(dirname "$SCENE")" && pwd)/$(basename "$SCENE")" != "$EP_DIR/scene.json" ]; then
+  cp "$SCENE" "$EP_DIR/scene.json"
+fi
+
+python3 "$REPO/lib/render-scene.py" "$EP_DIR/scene.json"
+"$REPO/lib/stitch.sh" "$EP_DIR"
+
+echo "done: $EP_DIR/episode.mp3"
