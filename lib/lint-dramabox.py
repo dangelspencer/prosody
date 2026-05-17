@@ -41,6 +41,47 @@ BARE_ACRONYMS = re.compile(
     r"\b(ffmpeg|jq|json|api|mp3|llm|tts|cli|sql|http|https|url|sdk|gpu|cpu|ram|ssh)\b"
 )
 
+# AI-dialogue-slop tells. Each is a warning (non-fatal); these catch
+# regressions even after the system prompt is tuned. Sourced from the
+# craft rules in prompts/research-prefix.md plus working-podcaster
+# critiques (Transom, "talk-normal" anti-slop guide).
+
+# Bare acknowledgment-token openers — line begins with these as a
+# complete thought. We match the phrase + terminal punctuation (so
+# "Right now we live in 2026" doesn't false-positive but "Right. So..."
+# does).
+SLOP_OPENERS = re.compile(
+    r"^(That'?s fascinating|That'?s interesting|Speaking of which|"
+    r"Interesting point|Great question|That'?s a great question|"
+    r"Right|Exactly|Absolutely|Indeed|Precisely)[\s.,!?]",
+    re.IGNORECASE,
+)
+
+# Spoken meta — hosts naming structure out loud.
+SLOP_META = re.compile(
+    r"\b(common misconception check|let'?s recap|let me recap|"
+    r"to recap|to summarize|the takeaway here is|the takeaway is|"
+    r"as we discussed earlier|as I mentioned (earlier|before)|"
+    r"in other words|moving on,|next up,)",
+    re.IGNORECASE,
+)
+
+# Narrow contrast-cliché pattern: "it's not X, it's Y" / "this isn't
+# just X — it's Y". The single loudest AI-dialogue tell when used
+# structurally. Narrow regex on purpose; broader matching false-
+# positives on natural usage.
+SLOP_CONTRAST = re.compile(
+    r"\b("
+    r"it'?s not|it isn'?t|"
+    r"this is not|this isn'?t|"
+    r"that'?s not|that isn'?t|"
+    r"these are not|these aren'?t|"
+    r"they'?re not|they aren'?t"
+    r")\s+(just\s+)?[\w'\s,]{2,40}[,—–-]\s*"
+    r"(it'?s|they'?re|that'?s|this is|these are)\b",
+    re.IGNORECASE,
+)
+
 MALE_TOKENS = re.compile(r"\b(he|him|his|man|boy|guy)\b", re.IGNORECASE)
 FEMALE_TOKENS = re.compile(r"\b(she|her|hers|woman|girl|gal)\b", re.IGNORECASE)
 
@@ -147,6 +188,31 @@ def _lint_line(line: dict, speaker: dict | None, cast_names: set[str]) -> tuple[
     # W8: bare acronyms (warning)
     for am in BARE_ACRONYMS.finditer(inside_joined):
         warnings.append(f"bare acronym {am.group(0)!r} will be vocalized as a word")
+
+    # W9: AI-dialogue slop — bare acknowledgment-token opener
+    first_quote = inside_list[0].lstrip() if inside_list else ""
+    m = SLOP_OPENERS.match(first_quote)
+    if m:
+        warnings.append(
+            f"slop: dialogue opens with acknowledgment-token {m.group(1)!r} — "
+            f"latch onto a noun from the previous line instead"
+        )
+
+    # W10: spoken meta
+    m = SLOP_META.search(inside_joined)
+    if m:
+        warnings.append(
+            f"slop: spoken segment marker {m.group(0)!r} — make the transition "
+            f"a callback or pushback instead"
+        )
+
+    # W11: not-X-it's-Y contrast cliché
+    m = SLOP_CONTRAST.search(inside_joined)
+    if m:
+        warnings.append(
+            f"slop: not-X-it's-Y contrast {m.group(0)!r} — the single loudest "
+            f"AI-dialogue tell; rewrite without the contrast structure"
+        )
 
     return errors, warnings
 
