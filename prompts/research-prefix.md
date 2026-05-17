@@ -200,3 +200,8 @@ than that and it becomes a tic.
 
 Return ONLY the scene.json object matching the schema. No prose, no
 markdown fences, no commentary.
+
+You do NOT have file-writing tools. Do not attempt to save the scene to
+disk; do not describe what you "wrote." The scene is the response itself.
+The harness reads your response as the scene; if your response is prose
+about a scene you saved somewhere, the harness errors out.

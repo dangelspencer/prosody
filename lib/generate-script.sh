@@ -56,13 +56,19 @@ echo "generate-script: invoking claude -p (this typically takes 5-20 min)" >&2
 
 # 6. Invoke claude -p. --output-format json wraps the structured result
 #    in a top-level object; .result is the string we want.
+#
+# --tools is the actual tool-availability filter (--allowedTools only gates
+# permissions, which bypassPermissions skips). Without --tools, Claude can
+# reach Write/Edit/Bash and may try to save scene.json to disk rather than
+# returning it as structured output.
 RAW="$EP_DIR/claude-raw.json"
 claude -p \
   --model "$MODEL" \
   --append-system-prompt "$SYSTEM_PROMPT" \
   --output-format json \
   --json-schema "$SCHEMA" \
-  --allowedTools "WebSearch,WebFetch,Read" \
+  --tools "WebSearch,WebFetch,Read" \
+  --disallowedTools "Write,Edit,NotebookEdit,Bash" \
   --permission-mode bypassPermissions \
   --max-budget-usd "$BUDGET" \
   "$USER_MSG" \
@@ -87,7 +93,19 @@ if [ ! -s "$EP_DIR/scene.json.tmp" ]; then
   exit 1
 fi
 
-# Validate the extracted text is itself JSON
+# Validate the extracted text is itself JSON. If not, look for a salvageable
+# scene.json that Claude might have written to disk via a tool call before we
+# locked tools down — handle this defensively even now that --tools is set,
+# since the tool-disable safety net could be bypassed if upstream changes.
+if ! jq -e . "$EP_DIR/scene.json.tmp" > /dev/null 2>&1; then
+  for candidate in "$REPO/scene.json" "$EP_DIR/scene.json"; do
+    if [ -f "$candidate" ] && jq -e '.title and .cast and .lines' "$candidate" > /dev/null 2>&1; then
+      echo "generate-script: claude returned prose, salvaging scene from $candidate" >&2
+      mv "$candidate" "$EP_DIR/scene.json.tmp"
+      break
+    fi
+  done
+fi
 if ! jq -e . "$EP_DIR/scene.json.tmp" > /dev/null 2>&1; then
   echo "generate-script: ERROR extracted result is not valid JSON; raw at $RAW" >&2
   exit 1
