@@ -33,15 +33,23 @@ rather than a precondition for success.
 
 ## Proposed Solution
 
-A single smoke test on the remote EVO-X2, run from the **safest** DramaBox
-configuration: `bnb_4bit=False` (bf16 Gemma — skip NF4 precision risk) +
-`compile_model=False` (skip torch.compile-on-ROCm risk). Everything runs on
-the ROCm device; Phase 0 confirmed the EVO-X2's BIOS partitions Strix Halo's
-unified pool into 30 GB system RAM + 96 GB VRAM, and llama.cpp currently
-holds 28 GB of the VRAM, leaving ~68 GB free — comfortably more than the
-~24 GB bf16 Gemma + few-GB DiT/vocoder footprint. Tier 1 passing is the
-spike's "go" signal; tier 2 (compile) and tier 3 (bnb 4-bit) are noted as
+A single smoke test on the remote EVO-X2, run with DramaBox's intended
+default config: `bnb_4bit=True` + `compile_model=False`. The only Gemma
+checkpoint the DramaBox `model_downloader` fetches is
+`unsloth/gemma-3-12b-it-bnb-4bit` (pre-quantized on disk), and the non-bnb
+loader path in `ltx_pipelines/utils/blocks.py:360` doesn't know how to read
+those packed int4 weights as bf16 — so `bnb_4bit=False` would need a
+different checkpoint we don't have. With the bnb runtime now working on
+this stack (see Phase 1 finding below on the `rocm72 → rocm83` symlink and
+a verified NF4 round-trip on gfx1151), `bnb_4bit=True` is the actually-
+tractable path. Tier 1 passing is the spike's "go" signal; tier 2
+(`compile_model=True`) and tier 3 (a non-quantized Gemma A/B) are noted as
 optional follow-ups inside Phase 3 but are not gates.
+
+Phase 0 confirmed the EVO-X2's BIOS partitions Strix Halo's unified pool
+into 30 GB system RAM + 96 GB VRAM; llama.cpp holds 28 GB VRAM leaving
+~68 GB free — comfortably more than DramaBox's expected ~10-12 GB footprint
+with bnb 4-bit Gemma + DiT/vocoder.
 
 See brainstorm for "why a spike first." See sources for motivation citations.
 
@@ -189,10 +197,28 @@ system libraries are untouched. If `pip install -r requirements.txt` ever
 prompts for `sudo` or wants to modify ROCm system files, stop immediately —
 something has gone wrong with the venv isolation.
 
+**bnb-on-ROCm workaround (post-execution finding):** bnb v0.49.2's PyPI
+wheel ships gfx1151 cubins for ROCm 6.2–7.2 but its version detector parses
+torch's nightly `7.13.26183` HIP string into a phantom `rocm83` library
+name. The matching binary doesn't exist, so import emits a fatal-looking
+runtime error and then falls back to a mock that crashes on any call. The
+fix is one symlink:
+
+```bash
+cd venv/lib/python3.12/site-packages/bitsandbytes
+ln -sf libbitsandbytes_rocm72.so libbitsandbytes_rocm83.so
+```
+
+After the symlink, `python -m bitsandbytes` reports `SUCCESS!` and a real
+NF4 quantize/dequantize round-trip on gfx1151 produces mean abs error
+~0.073 (within the expected 0.04–0.1 band). ROCm 7.2 → 7.13 ABI compat
+holds in practice because ROCm minor versions are C-ABI-stable.
+
 **Acceptance:**
-- [ ] `torch.cuda.is_available()` returns `True` (ROCm presents as `cuda` to torch)
-- [ ] `python -m bitsandbytes` reports gfx1151 detected and a usable backend
-- [ ] `from src.inference_server import TTSServer` imports without error (run from `~/spike/DramaBox`)
+- [x] `torch.cuda.is_available()` returns `True` — torch 2.10.0+rocm7.13.0a20260513, device: Radeon 8060S Graphics
+- [x] `python -m bitsandbytes` reports `SUCCESS!` after the `rocm72 → rocm83` symlink workaround; live NF4 round-trip on gfx1151 produces mean abs err 0.0732 (within spec)
+- [x] `from src.inference_server import TTSServer` imports cleanly; constructor params match framework-docs research: `checkpoint, full_checkpoint, gemma_root, device, dtype, compile_model, bnb_4bit`
+- [x] DramaBox cloned (commit `d537297`); `requirements.txt` patched to drop `torch==2.8.0` and `torchaudio==2.8.0` pins; `pip freeze` captured at `~/spike/freeze.txt` (116 packages)
 
 **Failure modes & pivots:**
 - **bnb import works but reports "no compute backend"** → bnb wheel mismatch; try
@@ -242,17 +268,22 @@ du -sh "$HF_HOME"   # expect ~16-17 GB
 
 ---
 
-#### Phase 3 — Tier-1 smoke test: safest path (no bnb, no compile, all-GPU)
+#### Phase 3 — Tier-1 smoke test: DramaBox default (bnb 4-bit, no compile, all-GPU)
 
 **Goal:** Prove DramaBox produces *some* coherent audio on this hardware, with
-the lowest-risk configuration possible.
+the lowest-risk configuration consistent with the checkpoint we actually have.
 
-**Memory placement note (post-Phase-0):** The EVO-X2's BIOS partitions
-Strix Halo's unified pool into 30 GB system RAM + 96 GB VRAM. bf16 Gemma 12B
-is ~24 GB and **will not fit in the 19 GB of available system RAM**, so all
-modules including Gemma must live on the ROCm device (`device="cuda"`,
-`bnb_4bit=False`, no CPU offload). With llama.cpp's current 28 GB VRAM
-footprint, the ~30 GB Tier-1 footprint sits comfortably under the 96 GB cap.
+**Configuration rationale (post-Phase-1):**
+- `bnb_4bit=True` — the only Gemma checkpoint downloaded is pre-quantized
+  (`unsloth/gemma-3-12b-it-bnb-4bit`), and the non-bnb loader can't read
+  those packed int4 weights as bf16. bnb works on this stack after the
+  `rocm72 → rocm83` symlink; a basic NF4 round-trip verified.
+- `compile_model=False` — skip torch.compile-on-ROCm fragility for the
+  first attempt; cold start is fine for a one-shot test.
+- All modules on the ROCm device. The EVO-X2's BIOS partitions Strix Halo's
+  unified pool into 30 GB system RAM + 96 GB VRAM; we cannot offload to
+  CPU. With llama.cpp's 28 GB VRAM footprint and DramaBox's ~10-12 GB
+  expected footprint, headroom is comfortable.
 
 Source for a clean 10-second reference WAV — use a single voice from a LibriVox
 recording (public domain). For the spike any clean ~10s speech clip works.
@@ -268,10 +299,10 @@ On remote, create `~/spike/smoke_t1.py`:
 
 ```python
 # spike/smoke_t1.py
-# Tier 1: everything on GPU in bf16, no bnb 4-bit, no torch.compile.
-# Sidesteps both the bnb-on-ROCm precision risk and torch.compile-on-ROCm fragility.
-# bf16 Gemma (~24 GB) goes on GPU because the EVO-X2's system RAM is only 30 GB
-# (BIOS partition); VRAM has 68 GB free after llama.cpp's allocation.
+# Tier 1: bnb 4-bit Gemma on GPU, no torch.compile.
+# Sidesteps torch.compile-on-ROCm fragility while using the actually-
+# available pre-quantized Gemma checkpoint. bnb runtime confirmed working
+# after the `rocm72 → rocm83` symlink (see Phase 1 notes).
 import os, sys
 sys.path.insert(0, os.path.expanduser("~/spike/DramaBox"))
 
@@ -281,7 +312,7 @@ server = TTSServer(
     device="cuda",          # ROCm presents as "cuda" to torch
     dtype="bf16",
     compile_model=False,    # avoid torch.compile on ROCm for the first attempt
-    bnb_4bit=False,         # Gemma in bf16 on GPU; ~24 GB fits in 68 GB free VRAM
+    bnb_4bit=True,          # matches the unsloth/gemma-3-12b-it-bnb-4bit checkpoint
 )
 
 server.generate_to_file(
@@ -385,14 +416,13 @@ informs the next-fallback choice (Mac Studio / remote GPU / alternate TTS).
   back-to-back renders to measure cold (compile) vs. warm time. If it works,
   v1 amortizes compile cost across an episode. If it fails on ROCm Triton
   kernels, v1 just runs uncompiled.
-- **`bnb_4bit=True`** — re-run with the 4-bit Gemma path enabled. Watch for
-  NF4 precision drift symptoms (stutters, mispronunciations, voice drift) by
-  A/B against the Tier-1 wav. Saves ~16 GB unified memory if clean. Tracked
-  risks: [TheRock #2945](https://github.com/ROCm/TheRock/issues/2945),
+- **Non-quantized Gemma A/B** — would require downloading a bf16 Gemma 3
+  12B IT variant (the original `google/gemma-3-12b-it` is gated; check for
+  community re-hosts) and pointing `gemma_root` at it. Then compare with
+  Tier 1's NF4 output to spot precision drift symptoms (stutters, mis-
+  pronunciations, voice drift). Tracked risks: [TheRock #2945](https://github.com/ROCm/TheRock/issues/2945),
   [bnb #1842](https://github.com/bitsandbytes-foundation/bitsandbytes/issues/1842).
-
-Capture each variant's wav (`smoke_t2.wav`, `smoke_t3.wav`) and timing.
-Neither is required for the spike to be a success.
+  Not required for the spike to be a success.
 
 ---
 
