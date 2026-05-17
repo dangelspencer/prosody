@@ -245,11 +245,24 @@ def render(scene_path: Path) -> int:
                 err(f"{seg_name}  pull failed: {e}")
                 failures += 1
 
-        # Clean shutdown
-        proc.stdin.write(json.dumps({"command": "shutdown"}) + "\n")
-        proc.stdin.flush()
-        proc.stdin.close()
-        proc.wait(timeout=30)
+        # Clean shutdown — but don't fail the whole run if SSH/ROCm teardown
+        # is slow. By this point every wav we needed is already pulled local,
+        # so a hung shutdown is annoying but inconsequential.
+        try:
+            proc.stdin.write(json.dumps({"command": "shutdown"}) + "\n")
+            proc.stdin.flush()
+            proc.stdin.close()
+            proc.wait(timeout=60)
+            ok("server shut down cleanly")
+        except (BrokenPipeError, OSError):
+            skip("server stdin already closed")
+        except subprocess.TimeoutExpired:
+            skip("server didn't exit in 60s — terminating (wavs already pulled)")
+            proc.terminate()
+            try:
+                proc.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                proc.kill()
     except KeyboardInterrupt:
         err("interrupted; terminating server")
         return 130

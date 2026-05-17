@@ -27,7 +27,7 @@ OUTPUT="$EPISODE_DIR/episode.mp3"
 [ -d "$SEGMENTS" ] || { echo "missing: $SEGMENTS" >&2; exit 1; }
 command -v ffmpeg >/dev/null || { echo "ffmpeg not on PATH" >&2;  exit 1; }
 command -v jq     >/dev/null || { echo "jq not on PATH" >&2;      exit 1; }
-command -v bc     >/dev/null || { echo "bc not on PATH" >&2;      exit 1; }
+command -v awk    >/dev/null || { echo "awk not on PATH" >&2;     exit 1; }
 
 # Build concat list: one wav per line, with a silence pad between.
 > "$CONCAT"
@@ -44,10 +44,12 @@ jq -r '.lines | to_entries[] | "\(.key) \(.value.speaker) \(.value.pause_after_m
 
     if [[ "$pause_ms" -gt 0 ]]; then
       pad="$SEGMENTS/pad_${idx}.wav"
-      dur=$(echo "scale=3; $pause_ms/1000" | bc)
+      # awk over bc — bc emits ".400" for fractions <1, which ffmpeg rejects
+      dur=$(awk -v ms="$pause_ms" 'BEGIN{printf "%.3f", ms/1000}')
       if [ ! -f "$pad" ]; then
-        ffmpeg -y -f lavfi -i "anullsrc=r=24000:cl=mono" -t "$dur" \
-               -ar 24000 -ac 1 "$pad" 2>/dev/null
+        ffmpeg -y -nostdin -hide_banner -loglevel error \
+               -f lavfi -i "anullsrc=r=24000:cl=mono" -t "$dur" \
+               -ar 24000 -ac 1 "$pad" </dev/null
       fi
       echo "file '$(realpath "$pad")'" >> "$CONCAT"
     fi
@@ -62,7 +64,7 @@ fi
 
 # Concat + loudness-normalize to -16 LUFS (podcast standard).
 # `loudnorm` is a one-pass approximation; good enough for personal use.
-ffmpeg -y -hide_banner -loglevel warning \
+ffmpeg -y -nostdin -hide_banner -loglevel warning \
   -f concat -safe 0 -i "$CONCAT" \
   -af "loudnorm=I=-16:TP=-1.5:LRA=11" \
   -b:a 128k -ar 44100 -ac 1 \
