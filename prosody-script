@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# prosody-script — turn a topic string into a validated scene.json + show-notes.md.
+#
+# Pairs with prosody-render. After this succeeds, run:
+#   ./prosody-render episodes/<slug>/scene.json
+#
+# Usage:
+#   ./prosody-script "<topic description>"
+#
+# Env:
+#   PROSODY_BUDGET    USD cap for the claude -p call (default: 3)
+#   CAST              comma-separated cast IDs (default: all active hosts)
+
+set -euo pipefail
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+TOPIC="${1:?usage: prosody-script \"<topic>\"}"
+
+# Deterministic slug from today's date + topic
+SLUG="$(date +%Y-%m-%d)-$(printf '%s' "$TOPIC" \
+       | tr '[:upper:]' '[:lower:]' \
+       | tr -c 'a-z0-9' '-' \
+       | sed -E 's/-+/-/g; s/^-//; s/-$//' \
+       | cut -c1-50)"
+EP_DIR="$REPO/episodes/$SLUG"
+mkdir -p "$EP_DIR"
+
+echo "==> generating script: $TOPIC"
+"$REPO/lib/generate-script.sh" "$TOPIC" "$EP_DIR"
+
+echo "==> show notes"
+"$REPO/lib/show-notes.sh" "$EP_DIR"
+
+echo "done:"
+echo "  $EP_DIR/scene.json"
+echo "  $EP_DIR/show-notes.md"
+echo ""
+echo "next: ./prosody-render $EP_DIR/scene.json"
