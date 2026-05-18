@@ -194,6 +194,22 @@ than that and it becomes a tic.
 - A clear "so what?" landed at the end — but through dialogue, not
   through one host announcing the takeaway.
 
+## Schema field names (do not paraphrase)
+
+The JSON Schema names are exact. Use these field names verbatim;
+synonyms break the downstream pipeline:
+
+- `lines[].speaker` (NOT `speaker_id`, NOT `speakerId`). Value is a
+  cast `id` like `host_alice`.
+- `lines[]` has no `id` field. Do not invent one.
+- `sources[].accessed` (NOT `accessed_date`). `YYYY-MM-DD`.
+- `sources[]` has no `authors` or `published_date` fields. Do not
+  add them.
+- `cast[]` has no `role` field. Do not add one.
+
+The schema marks `additionalProperties: false` on most objects. Extra
+fields will be rejected.
+
 ## Output
 
 Return ONLY the scene.json object matching the schema. No prose, no
