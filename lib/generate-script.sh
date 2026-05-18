@@ -136,7 +136,22 @@ if ! jq -e . "$EP_DIR/scene.json.tmp" > /dev/null 2>&1; then
   exit 1
 fi
 
-jq '.' "$EP_DIR/scene.json.tmp" > "$EP_DIR/scene.json"
+# Normalize known schema drift before gating. claude -p's --json-schema is
+# advisory in practice; the model occasionally emits speaker_id instead of
+# speaker, accessed_date instead of accessed, and tacks on extra fields the
+# schema marks additionalProperties: false. Idempotent — fields already in
+# canonical shape pass through untouched.
+jq '
+  .cast |= map(del(.role))
+  | .sources |= map(
+      (if .accessed_date then .accessed = .accessed_date else . end)
+      | del(.accessed_date, .authors, .published_date)
+    )
+  | .lines |= map(
+      (if .speaker_id then .speaker = .speaker_id else . end)
+      | del(.speaker_id, .id)
+    )
+' "$EP_DIR/scene.json.tmp" > "$EP_DIR/scene.json"
 rm -f "$EP_DIR/scene.json.tmp"
 
 # 8. Gates — fail loudly per brainstorm decision
