@@ -12,6 +12,15 @@ normalized `episode.mp3` with show notes.
 
 That's the whole interface. The first command costs API credits (capped, default $3). The second runs locally + over SSH to the render box.
 
+For episodes worth more research effort, point `prosody-script` at a pre-written report (e.g. from claude.ai Deep Research):
+
+```bash
+./prosody-script --research-report ./research/agent-harnesses.md \
+  "agent harnesses in May 2026"
+```
+
+See [Report mode](#report-mode-bring-your-own-research) below.
+
 ## What's in the box
 
 | Layer | What it does | Files |
@@ -66,6 +75,24 @@ episodes/2026-05-17-what-is-a-pencil/
 ```
 
 Costs API credits. The default cap is $3.
+
+#### Report mode: bring your own research
+
+The in-script research (Claude with `WebSearch`/`WebFetch` during script gen) is good for daily-briefing-style episodes where speed matters more than depth. For episodes worth more effort, Deep Research in claude.ai (or any deep research agent) produces meaningfully better research — parallel searches, citation chasing several hops deep, conflict reconciliation — and the report is reusable as a standalone artifact.
+
+```bash
+./prosody-script --research-report ./research/agent-harnesses.md \
+  "agent harnesses in May 2026"
+```
+
+When `--research-report` is provided:
+
+1. The report is validated (exists, non-empty) and copied to `episodes/<slug>/research-report.md` so the episode is self-contained.
+2. Script gen switches to a report-mode system prompt (`prompts/research-report-mode.md`) that treats the report as the source of truth.
+3. The tool surface narrows to `WebSearch` only — no `WebFetch`, no `Read`. The report is inlined into the user message; Claude doesn't need to fetch or open files.
+4. Every factual claim in the dialogue traces back to a source in the report.
+
+See [`prompts/research-report-format.md`](prompts/research-report-format.md) for the expected report shape. The format is a convention, not a hard schema — but reports that follow it map cleanly onto the scene's `sources[]` array and produce better-cited episodes.
 
 ### 2. Render the audio
 
@@ -166,8 +193,10 @@ podcast-generator/
 │   ├── manifest.json
 │   └── voices/*.wav
 ├── prompts/
-│   ├── dramabox-format.md   # prompt-format rules (system prompt)
-│   └── research-prefix.md   # research + writing scaffold
+│   ├── dramabox-format.md          # prompt-format rules (system prompt)
+│   ├── research-prefix.md          # research + writing scaffold (default)
+│   ├── research-report-mode.md     # research + writing scaffold (--research-report)
+│   └── research-report-format.md   # expected shape of a user-supplied report
 ├── schemas/
 │   └── scene.schema.json    # draft-07 JSON Schema for claude -p --json-schema
 ├── lib/
