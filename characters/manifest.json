@@ -35,8 +35,8 @@
         "gender": "male",
         "age_range": "35-45",
         "register": "measured, dry",
-        "wpm_measured": 120,
-        "source": "LibriVox: David Barnes reading What I Believe Ch.1 (Leo Tolstoy, trans. Constantine Popoff, 1885). 13s clip from ~6:26 of chapter. https://archive.org/details/whatibelieve_1101_librivox"
+        "wpm_measured": 129,
+        "source": "LibriVox: David Barnes reading What I Believe Ch.1 (Leo Tolstoy, trans. Constantine Popoff, 1885). 15.6s window from ~6:26 of chapter, time-stretched 1.2x via ffmpeg atempo (pitch-preserving) to reach podcast cadence; native Barnes read was ~120 WPM. https://archive.org/details/whatibelieve_1101_librivox"
       },
       "prefix_examples": [
         "A man speaks calmly,",
