@@ -5,16 +5,88 @@
 #   ./prosody-render episodes/<slug>/scene.json
 #
 # Usage:
-#   ./prosody-script "<topic description>"
+#   ./prosody-script [options] "<topic description>"
+#
+# Options:
+#   --research-report <path>   Use a pre-written research report instead of
+#                              letting claude research from scratch. See
+#                              prompts/research-report-format.md for the
+#                              expected report shape.
+#   -h, --help                 Show this help and exit.
 #
 # Env:
 #   PROSODY_BUDGET    USD cap for the claude -p call (default: 3)
 #   CAST              comma-separated cast IDs (default: all active hosts)
+#   PROSODY_MODEL     model alias to pass to claude -p (default: opus)
 
 set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-TOPIC="${1:?usage: prosody-script \"<topic>\"}"
+usage() {
+  sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+REPORT_PATH=""
+POSITIONAL=()
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    --research-report)
+      [[ $# -ge 2 ]] || { echo "prosody-script: --research-report requires a path" >&2; exit 2; }
+      REPORT_PATH="$2"
+      shift 2
+      ;;
+    --research-report=*)
+      REPORT_PATH="${1#*=}"
+      shift
+      ;;
+    --)
+      shift
+      POSITIONAL+=("$@")
+      break
+      ;;
+    -*)
+      echo "prosody-script: unknown flag: $1" >&2
+      echo "run with --help for usage." >&2
+      exit 2
+      ;;
+    *)
+      POSITIONAL+=("$1")
+      shift
+      ;;
+  esac
+done
+
+if [[ ${#POSITIONAL[@]} -lt 1 ]]; then
+  echo "prosody-script: missing topic" >&2
+  usage >&2
+  exit 2
+fi
+if [[ ${#POSITIONAL[@]} -gt 1 ]]; then
+  echo "prosody-script: too many positional arguments (got ${#POSITIONAL[@]}); quote the topic." >&2
+  exit 2
+fi
+
+TOPIC="${POSITIONAL[0]}"
+
+# Validate research report path before doing anything expensive.
+if [[ -n "$REPORT_PATH" ]]; then
+  if [[ ! -f "$REPORT_PATH" ]]; then
+    echo "prosody-script: research report not found: $REPORT_PATH" >&2
+    exit 2
+  fi
+  if [[ ! -s "$REPORT_PATH" ]]; then
+    echo "prosody-script: research report is empty: $REPORT_PATH" >&2
+    exit 2
+  fi
+  # Resolve to absolute path before we cd / before generate-script's REPO
+  # math runs, so a relative path passed by the user keeps working.
+  REPORT_PATH="$(cd "$(dirname "$REPORT_PATH")" && pwd)/$(basename "$REPORT_PATH")"
+fi
 
 # Deterministic slug from today's date + topic
 SLUG="$(date +%Y-%m-%d)-$(printf '%s' "$TOPIC" \
@@ -24,6 +96,14 @@ SLUG="$(date +%Y-%m-%d)-$(printf '%s' "$TOPIC" \
        | cut -c1-50)"
 EP_DIR="$REPO/episodes/$SLUG"
 mkdir -p "$EP_DIR"
+
+# Copy the report into the episode dir so the episode is self-contained
+# (same scene can be re-rendered later even if the original report moves).
+if [[ -n "$REPORT_PATH" ]]; then
+  cp "$REPORT_PATH" "$EP_DIR/research-report.md"
+  export REPORT_PATH="$EP_DIR/research-report.md"
+  echo "==> report mode: $EP_DIR/research-report.md"
+fi
 
 echo "==> generating script: $TOPIC"
 "$REPO/lib/generate-script.sh" "$TOPIC" "$EP_DIR"
