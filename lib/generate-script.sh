@@ -11,6 +11,11 @@
 #   PROSODY_BUDGET    USD cap for the claude -p call (default: 3)
 #   CAST              comma-separated cast IDs to force-include
 #   PROSODY_MODEL     model alias to pass to claude -p (default: opus)
+#   REPORT_PATH       path to a pre-written research report (markdown).
+#                     When set, switches to "report mode": uses
+#                     research-report-mode.md as the system prompt,
+#                     inlines the report in the user message, and
+#                     drops WebFetch/Read from the tool surface.
 #
 # Exit codes:
 #   0   scene written, validated, lint-clean
@@ -33,16 +38,33 @@ else
     > "$EP_DIR/cast.json"
 fi
 
-# 2. Build the system prompt (both files concatenated)
+# 2. Build the system prompt. In report mode swap the research scaffold
+#    for the report-mode variant; the dramabox-format rules stay.
+if [[ -n "${REPORT_PATH:-}" ]]; then
+  RESEARCH_PROMPT="$(cat "$REPO/prompts/research-report-mode.md")"
+  ALLOWED_TOOLS="WebSearch"
+else
+  RESEARCH_PROMPT="$(cat "$REPO/prompts/research-prefix.md")"
+  ALLOWED_TOOLS="WebSearch,WebFetch,Read"
+fi
+
 SYSTEM_PROMPT="$(cat "$REPO/prompts/dramabox-format.md")
 ---
-$(cat "$REPO/prompts/research-prefix.md")"
+$RESEARCH_PROMPT"
 
-# 3. User message: topic + concrete cast for this episode
+# 3. User message: topic + concrete cast for this episode. In report mode
+#    the report itself is inlined so claude doesn't need Read.
 USER_MSG="TOPIC: $DESC
 
 CAST FOR THIS EPISODE:
 $(cat "$EP_DIR/cast.json")"
+
+if [[ -n "${REPORT_PATH:-}" ]]; then
+  USER_MSG="$USER_MSG
+
+RESEARCH REPORT:
+$(cat "$REPORT_PATH")"
+fi
 
 # 4. Compact schema onto a single line
 SCHEMA="$(jq -c '.' "$REPO/schemas/scene.schema.json")"
@@ -52,6 +74,9 @@ BUDGET="${PROSODY_BUDGET:-3}"
 MODEL="${PROSODY_MODEL:-opus}"
 
 echo "generate-script: budget=\$$BUDGET model=$MODEL" >&2
+if [[ -n "${REPORT_PATH:-}" ]]; then
+  echo "generate-script: report mode (using $REPORT_PATH)" >&2
+fi
 echo "generate-script: invoking claude -p (this typically takes 5-20 min)" >&2
 
 # 6. Invoke claude -p. --output-format json wraps the structured result
@@ -67,7 +92,7 @@ claude -p \
   --append-system-prompt "$SYSTEM_PROMPT" \
   --output-format json \
   --json-schema "$SCHEMA" \
-  --tools "WebSearch,WebFetch,Read" \
+  --tools "$ALLOWED_TOOLS" \
   --disallowedTools "Write,Edit,NotebookEdit,Bash" \
   --permission-mode bypassPermissions \
   --max-budget-usd "$BUDGET" \
